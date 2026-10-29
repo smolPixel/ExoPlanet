@@ -10,19 +10,12 @@ let _setConnTransferRate = null;
 // ── Upgrade definitions ───────────────────────────────────────
 
 export const UPGRADE_DEFS = {
-    kp7: {
-        id:          'kp7',
-        label:       'KP-7',
-        icon:        '🤖',
-        cost:        [['Iron Plates', 100], ['Coils', 400], ['Wires', 200]],
-        description: 'Autonomous maintenance robot. Each time you complete a daily objective, KP-7 has a 10% chance to act: upgrade a facility, deposit resources, or expand an inventory slot.',
-    },
     conduit: {
         id:    'conduit',
         label: 'CONDUIT',
         icon:  '⇌',
         levels: [
-            { cost: [['Iron Plates', 800], ['Screws', 1000]],                                              rate: 1 },
+            { cost: [['Iron Plates', 800], ['Screws', 1000]],                                              rate: 2 },
             { cost: [['Iron Plates', 40], ['Screws', 25], ['Coils', 10]],                               rate: 2 },
             { cost: [['Iron Plates', 80], ['Screws', 50], ['Coils', 25], ['Wires', 15]],                rate: 3 },
             { cost: [['Iron Plates', 150], ['Screws', 100], ['Coils', 60], ['Wires', 40]],              rate: 5 },
@@ -253,6 +246,17 @@ function _buyUpgrade(id) {
     _pushMessage?.(`🤖 KP-7 online. Robot reporting for duty.`, 'milestone');
     _checkPhaseAdvance();
 }
+
+// ── KP-7 factory activation (called by factory node on canvas) ──
+
+export function activateKp7() {
+    if (_owned.kp7) return;
+    _owned.kp7 = true;
+    _pushMessage?.(`🤖 KP-7 online. Robot reporting for duty.`, 'milestone');
+    _checkPhaseAdvance();
+}
+
+export function isKp7Owned() { return !!_owned.kp7; }
 
 // ── Task completion hook ──────────────────────────────────────
 

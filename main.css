@@ -288,6 +288,13 @@ body {
     font-size: 9px; letter-spacing: 0.08em; color: var(--text);
 }
 
+.factory-recenter-btn {
+    position: absolute; bottom: 8px; right: 8px; z-index: 20;
+    font-size: 10px; padding: 4px 10px; opacity: 0.7;
+    transition: opacity 0.15s, background 0.15s;
+}
+.factory-recenter-btn:hover { opacity: 1; }
+
 #factory-canvas {
     flex: 1; position: relative; overflow: hidden;
     background:
@@ -312,6 +319,31 @@ body {
 .factory-node:hover {
     box-shadow: 0 0 16px rgba(0,255,136,0.2), inset 0 0 20px rgba(0,255,136,0.04);
 }
+.factory-node-ghost {
+    position: fixed; min-width: 0; transform: translate(14px, 14px);
+    pointer-events: none; opacity: 0.6; z-index: 2000;
+    box-shadow: 0 0 16px rgba(0,255,136,0.35);
+}
+body.is-placing-copy, body.is-placing-copy * { cursor: copy !important; }
+
+/* ── Conduit clipping ── */
+.fn-clip-fx {
+    position: absolute; transform: translate(-50%, -50%);
+    font-size: 18px; pointer-events: none; z-index: 50;
+    animation: clip-pop 0.5s ease-out forwards;
+}
+@keyframes clip-pop {
+    0%   { opacity: 1; transform: translate(-50%, -50%) scale(0.4) rotate(0deg); }
+    60%  { opacity: 1; transform: translate(-50%, -50%) scale(1.5) rotate(-30deg); }
+    100% { opacity: 0; transform: translate(-50%, -50%) scale(1.8) rotate(-30deg); }
+}
+.fn-clip-flash { animation: clip-flash 0.45s ease-out; }
+@keyframes clip-flash {
+    0%   { box-shadow: 0 0 4px var(--green); }
+    40%  { box-shadow: 0 0 28px var(--green), 0 0 50px var(--green); }
+    100% { box-shadow: 0 0 12px rgba(0,0,0,0.6), inset 0 0 20px rgba(0,255,136,0.02); }
+}
+@keyframes preview-march { to { stroke-dashoffset: -24; } }
 .fn-header {
     display: flex; align-items: center; gap: 6px;
     padding: 5px 8px; background: var(--bg-panel2);
@@ -469,6 +501,12 @@ body {
     transition: background 0.12s;
 }
 .goal-row:hover { background: var(--green-glow); }
+.goal-row[draggable="true"]     { cursor: grab; }
+.goal-row[draggable="true"]:active { cursor: grabbing; }
+
+.drag-dragging  { opacity: 0.35; }
+.drag-over-above { box-shadow: inset 0 2px 0 var(--green); }
+.drag-over-below { box-shadow: inset 0 -2px 0 var(--green); }
 
 .goal-row input[type="checkbox"] {
     appearance: none; -webkit-appearance: none;
@@ -536,6 +574,8 @@ body {
 
 /* ── Checklist ── */
 #checklist-items { max-height: 220px; overflow-y: auto; padding: 2px 0; }
+.checklist-row[draggable="true"]        { cursor: grab; }
+.checklist-row[draggable="true"]:active { cursor: grabbing; }
 
 .checklist-row {
     display: flex; align-items: center; gap: 8px;
@@ -689,38 +729,43 @@ body {
 .explore-map-grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 6px;
+    gap: 2px;
+    background: var(--border); /* gap colour */
+    padding: 2px;
+    overflow: hidden;
 }
 
 .map-tile {
+    --map-img: url('assets/crash-plateau.png');
     aspect-ratio: 1;
     display: flex; flex-direction: column;
     align-items: center; justify-content: center;
-    border: 1px solid var(--border);
-    background: var(--bg-panel2);
+    border: none;
     min-height: 110px; position: relative;
     gap: 5px;
+    background-image: var(--map-img);
+    background-size: cover;
+    background-position: center;
 }
 
+/* Overlays via inset box-shadow — sits above the background image, below text */
 .map-tile-locked {
-    opacity: 0.25; cursor: default;
+    box-shadow: inset 0 0 0 9999px rgba(2, 10, 5, 0.82);
+    cursor: default;
 }
 .map-tile-unknown {
     font-size: 11px; letter-spacing: 0.25em; color: var(--text-muted);
 }
 
 .map-tile-available {
-    border-color: var(--border-bright);
-    cursor: pointer; transition: all 0.15s;
-    box-shadow: inset 0 0 20px rgba(0,255,136,0.04);
+    cursor: pointer; transition: box-shadow 0.15s;
+    box-shadow: inset 0 0 0 9999px rgba(0, 0, 0, 0.15);
 }
 .map-tile-available:hover {
-    background: var(--green-glow); border-color: var(--green);
-    box-shadow: 0 0 14px var(--green-glow2), inset 0 0 20px rgba(0,255,136,0.06);
+    box-shadow: inset 0 0 0 9999px rgba(0,255,136,0.14), 0 0 14px var(--green-glow2);
 }
 .map-tile-active {
-    background: var(--green-glow2) !important; border-color: var(--green) !important;
-    box-shadow: 0 0 18px var(--green-glow2), inset 0 0 30px rgba(0,255,136,0.1) !important;
+    box-shadow: inset 0 0 0 9999px rgba(0,255,136,0.22), 0 0 18px var(--green-glow2) !important;
 }
 
 .map-tile-icon { font-size: 26px; line-height: 1; }

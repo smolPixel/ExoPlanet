@@ -1,7 +1,7 @@
 import { character } from "./character.js";
 import { daily, set_goals, Goals } from "./goals.js";
 import { init_factories, init_canvas_cancel, tickNodeGraph, save_factories, load_factories, upgradeRandomNode, setConnTransferRate, resetFactory, refreshDeposits } from "./factories.js";
-import { init_upgrades, save_upgrades, load_upgrades, reset_upgrades, init_phase_overlay, fire_phase_entry } from "./upgrades.js";
+import { init_upgrades, save_upgrades, load_upgrades, reset_upgrades, init_phase_overlay, fire_phase_entry, activateKp7, isKp7Owned } from "./upgrades.js";
 import { init_options, save_dyn_settings, load_dyn_settings } from "./options.js";
 
 var player = new character();
@@ -66,7 +66,7 @@ function _updateVitals() {
 // ── Zone definitions ──────────────────────────────────────────
 // Max findable deposits per resource type, per zone.
 const ZONE_DEFS = {
-    'crash-plateau': { deposits: { iron: 1, wood: 2, copper: 1 } }
+    'crash-plateau': { deposits: { iron: 3, wood: 4, copper: 3 } }
 };
 const ACTIVE_ZONE = 'crash-plateau';
 
@@ -103,10 +103,11 @@ export function tryProduce(outputs, inputs) {
         if (!d[key] || d[key].quantity >= d[key].capacity) return false;
     }
     for (const [key, amt] of inputs) {
-        if (!d[key] || d[key].quantity < amt) return false;
+        const usable = d[key] ? Math.min(d[key].quantity, d[key].capacity) : 0;
+        if (usable < amt) return false;
     }
-    for (const [key, amt] of inputs)  d[key].quantity -= amt;
-    for (const [key, amt] of outputs) d[key].quantity = Math.min(d[key].quantity + amt, d[key].capacity);
+    for (const [key, amt] of inputs)  d[key].quantity = Math.floor(d[key].quantity - amt);
+    for (const [key, amt] of outputs) d[key].quantity = Math.min(Math.floor(d[key].quantity + amt), d[key].capacity);
     return true;
 }
 
@@ -189,6 +190,8 @@ function _renderChecklist() {
     checklist.forEach(item => {
         const row = document.createElement('div');
         row.className = `checklist-row${item.done ? ' checklist-done' : ''}`;
+        row.draggable = true;
+        row.dataset.itemId = item.id;
 
         const cb = document.createElement('input');
         cb.type = 'checkbox';
@@ -259,6 +262,50 @@ function _initChecklist() {
     });
     addInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') addBtn.click();
+    });
+
+    // Drag-to-reorder
+    const container = document.getElementById('checklist-items');
+    if (!container) return;
+    let _dragSrc = null;
+    container.addEventListener('dragstart', (e) => {
+        const row = e.target.closest('.checklist-row');
+        if (!row) return;
+        _dragSrc = row;
+        e.dataTransfer.effectAllowed = 'move';
+        setTimeout(() => row.classList.add('drag-dragging'), 0);
+    });
+    container.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        const row = e.target.closest('.checklist-row');
+        if (!row || row === _dragSrc) return;
+        container.querySelectorAll('.checklist-row').forEach(r => r.classList.remove('drag-over-above', 'drag-over-below'));
+        const mid = row.getBoundingClientRect().top + row.getBoundingClientRect().height / 2;
+        row.classList.add(e.clientY < mid ? 'drag-over-above' : 'drag-over-below');
+    });
+    container.addEventListener('dragleave', (e) => {
+        const row = e.target.closest('.checklist-row');
+        if (row && !row.contains(e.relatedTarget)) row.classList.remove('drag-over-above', 'drag-over-below');
+    });
+    container.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const row = e.target.closest('.checklist-row');
+        if (!row || !_dragSrc || row === _dragSrc) return;
+        row.classList.remove('drag-over-above', 'drag-over-below');
+        _dragSrc.classList.remove('drag-dragging');
+        const mid = row.getBoundingClientRect().top + row.getBoundingClientRect().height / 2;
+        container.insertBefore(_dragSrc, e.clientY < mid ? row : row.nextSibling);
+        const newOrder = [];
+        container.querySelectorAll('.checklist-row').forEach(r => {
+            const item = checklist.find(i => i.id === parseInt(r.dataset.itemId));
+            if (item) newOrder.push(item);
+        });
+        checklist.splice(0, checklist.length, ...newOrder);
+    });
+    container.addEventListener('dragend', () => {
+        if (_dragSrc) _dragSrc.classList.remove('drag-dragging');
+        container.querySelectorAll('.checklist-row').forEach(r => r.classList.remove('drag-over-above', 'drag-over-below'));
+        _dragSrc = null;
     });
 }
 
@@ -335,7 +382,16 @@ const reslength = Object.keys(all_resources.dictionnary).length;
 
 function updateResource(id, value, capacity) {
     const el = document.getElementById(id);
-    if (el) el.innerHTML = `${Math.round(value)}/${capacity}`;
+    if (!el) return;
+    const v        = Math.round(value);
+    const overflow = Math.max(0, v - capacity);
+    if (overflow > 0) {
+        el.innerHTML = `<span style="color:var(--red)">${v}</span>/${capacity}`;
+        el.title = `${overflow} in queue`;
+    } else {
+        el.innerHTML = `${v}/${capacity}`;
+        el.title = '';
+    }
 }
 
 function DecreaseCreator(id) {
@@ -370,7 +426,8 @@ function TickResource(res) {
         let maxOutput = res.playerBonus;
         for (const [key, amtPerUnit] of otherCosts) {
             if (amtPerUnit > 0) {
-                const avail = all_resources.dictionnary[key]?.quantity || 0;
+                const _r = all_resources.dictionnary[key];
+                const avail = _r ? Math.min(_r.quantity, _r.capacity) : 0;
                 maxOutput = Math.min(maxOutput, Math.floor(avail / amtPerUnit));
             }
         }
@@ -487,10 +544,19 @@ function TickEverything() {
     tickNodeGraph();
     _checkMilestones();
 
+    if (player.current_assignment === 'rest') {
+        stamina      = Math.min(100, stamina      + 1);
+        mentalHealth = Math.min(100, mentalHealth + 1);
+    }
+
     if (player.current_assignment === 'explore') {
         _exploreTicks++;
         if (_exploreTicks % 10 === 0) {
             stamina = Math.max(0, stamina - 1);
+            if (stamina === 0) {
+                setRestExplore('rest');
+                pushMessage('⚠ Stamina depleted — character forced to rest.', 'warning');
+            }
         }
         let found = false;
         const zoneDef = ZONE_DEFS[ACTIVE_ZONE];
@@ -518,7 +584,11 @@ function TickEverything() {
     document.getElementById('social_emotional').innerHTML = player.social_emotional.toFixed(1);
     document.getElementById('environmental').innerHTML    = player.environmental.toFixed(1);
 
-    exo_planet.SaveGame();
+    const now = Date.now();
+    if (now - _lastSaveTime >= 1000) {
+        exo_planet.SaveGame();
+        _lastSaveTime = now;
+    }
 }
 
 function addEventListeners() {
@@ -612,11 +682,13 @@ function _initDevConsole() {
             devLog('Commands:', 'dev-line-info');
             devLog('  stat <name> <value>   — set character stat (physical, mental, spiritual, social_emotional, environmental)', 'dev-line-info');
             devLog('  resetstats            — reset all character stats to 1', 'dev-line-info');
-            devLog('  res  <name> <amount>  — set resource quantity (e.g. res Iron 999)', 'dev-line-info');
-            devLog('  cap  <name> <amount>  — set resource capacity / inventory space', 'dev-line-info');
+            devLog('  res  <name|all> <amount>  — set resource quantity (e.g. res Iron 999, res all 200)', 'dev-line-info');
+            devLog('  cap  <name|all> <amount>  — set resource capacity (e.g. cap all 1000)', 'dev-line-info');
             devLog('  list res              — show all resource names', 'dev-line-info');
             devLog('  fillall               — set all resources to max capacity', 'dev-line-info');
             devLog('  reset                 — clear factory grid, reset all capacities to 200, sidebar to L1', 'dev-line-info');
+            devLog('  setallstats <value>   — set all character stats to the given number', 'dev-line-info');
+            devLog('  tickspeed <ms>        — set tick interval in milliseconds (default 1000)', 'dev-line-info');
             devLog('  clear                 — clear console output', 'dev-line-info');
             return;
         }
@@ -649,7 +721,16 @@ function _initDevConsole() {
             pushMessage('🛸 EXOPLANET OS v0.1 — Systems initialising...', 'story');
             pushMessage('Colony life support: NOMINAL. Begin resource extraction.', 'info');
             fire_phase_entry(0);
-            devLog('OK: factory grid cleared, all capacities reset to 200, transfer rate reset to 1', 'dev-line-ok');
+            _setTickSpeed(1000);
+            devLog('OK: factory grid cleared, all capacities reset to 200, transfer rate reset to 1, tick speed reset to 1000ms', 'dev-line-ok');
+            return;
+        }
+
+        if (cmd === 'tickspeed') {
+            const ms = parseInt(parts[1]);
+            if (isNaN(ms) || ms < 1) { devLog('Usage: tickspeed <ms>  (must be ≥ 1)', 'dev-line-err'); return; }
+            _setTickSpeed(ms);
+            devLog(`OK: tick interval set to ${ms}ms`, 'dev-line-ok');
             return;
         }
 
@@ -675,6 +756,14 @@ function _initDevConsole() {
             return;
         }
 
+        if (cmd === 'setallstats') {
+            const val = parseFloat(parts[1]);
+            if (isNaN(val)) { devLog('Usage: setallstats <value>', 'dev-line-err'); return; }
+            STATS.forEach(s => player.set_char(s, val));
+            devLog(`OK: all stats set to ${val}`, 'dev-line-ok');
+            return;
+        }
+
         if (cmd === 'stat') {
             const stat = parts[1];
             const val  = parseFloat(parts[2]);
@@ -688,22 +777,34 @@ function _initDevConsole() {
         if (cmd === 'res') {
             const name = parts.slice(1, -1).join(' ');
             const val  = parseFloat(parts[parts.length - 1]);
-            if (!name || isNaN(val)) { devLog('Usage: res <name> <amount>', 'dev-line-err'); return; }
-            const res = all_resources.dictionnary[name];
-            if (!res) { devLog(`Unknown resource "${name}". Use: list res`, 'dev-line-err'); return; }
-            res.quantity = Math.min(val, res.capacity);
-            devLog(`OK: ${name} quantity = ${res.quantity}`, 'dev-line-ok');
+            if (!name || isNaN(val)) { devLog('Usage: res <name|all> <amount>', 'dev-line-err'); return; }
+            if (name === 'all') {
+                for (const [k, r] of Object.entries(all_resources.dictionnary))
+                    if (typeof r.quantity === 'number') r.quantity = Math.min(val, r.capacity);
+                devLog(`OK: all quantities = ${val}`, 'dev-line-ok');
+            } else {
+                const res = all_resources.dictionnary[name];
+                if (!res) { devLog(`Unknown resource "${name}". Use: list res`, 'dev-line-err'); return; }
+                res.quantity = Math.min(val, res.capacity);
+                devLog(`OK: ${name} quantity = ${res.quantity}`, 'dev-line-ok');
+            }
             return;
         }
 
         if (cmd === 'cap') {
             const name = parts.slice(1, -1).join(' ');
             const val  = parseFloat(parts[parts.length - 1]);
-            if (!name || isNaN(val)) { devLog('Usage: cap <name> <amount>', 'dev-line-err'); return; }
-            const res = all_resources.dictionnary[name];
-            if (!res) { devLog(`Unknown resource "${name}". Use: list res`, 'dev-line-err'); return; }
-            res.capacity = val;
-            devLog(`OK: ${name} capacity = ${val}`, 'dev-line-ok');
+            if (!name || isNaN(val)) { devLog('Usage: cap <name|all> <amount>', 'dev-line-err'); return; }
+            if (name === 'all') {
+                for (const [k, r] of Object.entries(all_resources.dictionnary))
+                    if (typeof r.capacity === 'number') r.capacity = val;
+                devLog(`OK: all capacities = ${val}`, 'dev-line-ok');
+            } else {
+                const res = all_resources.dictionnary[name];
+                if (!res) { devLog(`Unknown resource "${name}". Use: list res`, 'dev-line-err'); return; }
+                res.capacity = val;
+                devLog(`OK: ${name} capacity = ${val}`, 'dev-line-ok');
+            }
             return;
         }
 
@@ -734,7 +835,7 @@ function _loadSaveJSON(json) {
 
 window.onload = () => {
     exo_planet.set_Game();
-    init_factories(all_resources, tryProduce, getDeposits, consumeDeposit, refundDeposit, getDiscovered, assignPlayer);
+    init_factories(all_resources, tryProduce, getDeposits, consumeDeposit, refundDeposit, getDiscovered, assignPlayer, activateKp7, isKp7Owned);
     init_upgrades(all_resources, upgradeRandomNode, pushMessage, setConnTransferRate);
     exo_planet.LoadGame();
     set_goals(dicoGoals, player);
@@ -754,4 +855,12 @@ window.onload = () => {
     if (kelpyLog.length === 0) fire_phase_entry(0);
 };
 
-setInterval(TickEverything, 1000);
+let _tickInterval = setInterval(TickEverything, 1000);
+let _tickMs = 1000;
+let _lastSaveTime = 0;
+
+function _setTickSpeed(ms) {
+    clearInterval(_tickInterval);
+    _tickMs = ms;
+    _tickInterval = setInterval(TickEverything, _tickMs);
+}

@@ -47,7 +47,7 @@ export const NODE_DEFS = {
     inventory: {
         label: 'INVENTORY',
         icon: '📦',
-        section: 'alien',
+        section: 'special',
         cost: [{ id: 'Iron Plates', qty: 200 }, { id: 'Screws', qty:100 }, { id: 'Wires', qty: 100 }],
         inputs:  [{ id: 'inv_in',  label: 'IN',  color: '#aa55ff' }],
         outputs: [{ id: 'inv_out', label: 'OUT', color: '#aa55ff' }],
@@ -64,6 +64,19 @@ export const NODE_DEFS = {
         outputs: [{ id: 'biofuel', label: 'BIOFUEL', color: '#d4a017', rate: 1 }],
         description: '5 Wood → 1 Biofuel',
     },
+    kp7_node: {
+        label: 'KP-7',
+        icon: '🤖',
+        section: 'special',
+        cost: [],
+        inputs: [
+            { id: 'iron_plates', label: 'IRON PLATES', color: '#a0a8b0', rate: 100 },
+            { id: 'coils',       label: 'COILS',       color: '#dd9944', rate: 400 },
+            { id: 'wires',       label: 'WIRES',       color: '#b87333', rate: 200 },
+        ],
+        outputs: [],
+        description: 'One-time: accumulate resources to activate the autonomous maintenance robot.',
+    },
     iron_plate_factory: {
         label: 'IRON PLATES',
         icon: '▣',
@@ -73,7 +86,7 @@ export const NODE_DEFS = {
             { id: 'iron',   label: 'IRON',   color: '#aaaaaa', rate: 1 },
             { id: 'energy', label: 'ENERGY', color: '#00ff88', rate: 1 },
         ],
-        outputs: [{ id: 'iron_plates', label: 'IRON PLATES', color: '#cc8844', rate: 1 }],
+        outputs: [{ id: 'iron_plates', label: 'IRON PLATES', color: '#a0a8b0', rate: 1 }],
         description: 'Iron + Energy → Iron Plates',
     },
     screws_factory: {
@@ -111,7 +124,7 @@ export const NODE_DEFS = {
             { id: 'coils',  label: 'COILS',  color: '#dd9944', rate: 1 },
             { id: 'energy', label: 'ENERGY', color: '#00ff88', rate: 1 },
         ],
-        outputs: [{ id: 'wires', label: 'WIRES', color: '#cc88ff', rate: 1 }],
+        outputs: [{ id: 'wires', label: 'WIRES', color: '#b87333', rate: 1 }],
         description: 'Coils + Energy → Wires',
     },
 };
@@ -146,6 +159,55 @@ export const ROUTER_DEFS = {
 
 function _getAnyDef(type) { return NODE_DEFS[type] || ROUTER_DEFS[type] || null; }
 
+// ── Resource color palette ────────────────────────────────────
+const RESOURCE_COLORS = {
+    'Energy':      '#00ff88',
+    'Iron':        '#a0a8b0',
+    'Wood':        '#8b5e14',
+    'Copper':      '#b87333',
+    'Biofuel':     '#d4a017',
+    'Iron Plates': '#a0a8b0',
+    'Screws':      '#88aacc',
+    'Coils':       '#dd9944',
+    'Wires':       '#b87333',
+};
+
+function _resColor(portId) {
+    const key = _resKey(portId);
+    return RESOURCE_COLORS[key] || '#55ddbb';
+}
+
+function _nodeColor(type) {
+    const def = _getAnyDef(type);
+    if (!def) return '#55ddbb';
+    const outPort = def.outputs?.find(o => o.id !== 'energy');
+    if (outPort) return outPort.color || _resColor(outPort.id);
+    const inPort  = def.inputs?.find(i => i.id !== 'energy');
+    if (inPort)  return inPort.color  || _resColor(inPort.id);
+    return RESOURCE_COLORS['Energy'];
+}
+
+function _applyNodeColor(_el, _color) {
+    // node body intentionally left unstyled — color lives on conduits and port dots only
+}
+
+function _connColor(conn, depth = 0) {
+    const resName = _resKey(conn.resourceId);
+    if (RESOURCE_COLORS[resName]) return RESOURCE_COLORS[resName];
+    if (depth < 4) {
+        const srcNode = nodes.find(n => n.id === conn.fromNode);
+        if (srcNode && ROUTER_DEFS[srcNode.type]) {
+            const upConn = connections.find(c => c.toNode === srcNode.id);
+            if (upConn) return _connColor(upConn, depth + 1);
+        }
+    }
+    return '#55ddbb';
+}
+
+function _updateRouterColors() {
+    _redrawAllConnections();
+}
+
 // ── Level scaling ─────────────────────────────────────────────
 const LEVEL_RATE_MULT     = [1, 1.5, 2, 3, 5];       // rate multiplier per level (index = level-1)
 const LEVEL_MAX_OUT_CONN  = [1, 2, 3, 4, 5];          // max outgoing connections per output port
@@ -169,7 +231,15 @@ const UPGRADE_COSTS = [
 ];
 
 // ── Connection transfer rate (units per tick per pipe) ────────
-let connTransferRate = 1;
+let connTransferRate = 5;
+
+// Whatever tooltip is currently open, as a regenerate-the-HTML callback.
+// Single mechanism for every hoverable tooltip (ports, node headers, ...) so
+// tick refresh works the same way everywhere instead of per-element state.
+let _hoveredTooltip = null; // () => htmlString
+
+function _setHoveredTooltip(render) { _hoveredTooltip = render; }
+function _clearHoveredTooltip()     { _hoveredTooltip = null; }
 
 export function setConnTransferRate(n) { connTransferRate = n; }
 
@@ -195,6 +265,11 @@ let spaceHeld   = false;
 // Port-click state
 let pendingPort = null;
 
+// Ghost-placement state — set when a node has been "picked up" via right-click
+// and is being dragged toward its drop point. { type, level, ghost }
+let _pendingPlacement  = null;
+let _suppressNextClick = false;
+
 // Per-type selected placement level in the sidebar
 const _sidebarLevel = {};
 
@@ -206,17 +281,21 @@ let _consumeDeposit = null;
 let _refundDeposit  = null;
 let _getDiscovered  = null;
 let _assignPlayer   = null;
+let _activateKp7    = null;
+let _isKp7Owned     = null;
 
 // Raw resource node types → deposit key
 const RAW_DEPOSIT_KEYS = { iron_miner: 'iron', wood_drone: 'wood', copper_mine: 'copper' };
 
 // ── Init ─────────────────────────────────────────────────────
 
-export function init_factories(allResources, tryProduceFn, getDepositsFn, consumeDepositFn, refundDepositFn, getDiscoveredFn, assignPlayerFn) {
+export function init_factories(allResources, tryProduceFn, getDepositsFn, consumeDepositFn, refundDepositFn, getDiscoveredFn, assignPlayerFn, activateKp7Fn, isKp7OwnedFn) {
     _allResources   = allResources;
     _tryProduce     = tryProduceFn;
     _getDeposits    = getDepositsFn    || (() => ({}));
     _consumeDeposit = consumeDepositFn || (() => true);
+    _activateKp7    = activateKp7Fn   || null;
+    _isKp7Owned     = isKp7OwnedFn    || (() => false);
     _refundDeposit  = refundDepositFn  || (() => {});
     _getDiscovered  = getDiscoveredFn  || (() => ({}));
     _assignPlayer   = assignPlayerFn   || null;
@@ -224,6 +303,7 @@ export function init_factories(allResources, tryProduceFn, getDepositsFn, consum
     _initSidebarResize();
     _initCanvas();
     _initZoomPan();
+    _initGhostPlacement();
     _renderInventoryBar();
 }
 
@@ -305,6 +385,7 @@ function _moveTooltip(e) {
 }
 function _hideTooltip() {
     document.getElementById('hud-tooltip')?.classList.add('hidden');
+    _clearHoveredTooltip();
 }
 
 function _portRateStr(portDef) {
@@ -331,6 +412,21 @@ function _nodeTooltipHtml(def, level, missingIds = []) {
     return `${lvlStr}<div class="tt-title">PLACEMENT COST</div><ul>${place}</ul>` +
            `<div class="tt-title">INPUTS</div><ul>${ins}</ul>` +
            `<div class="tt-title">OUTPUTS</div><ul>${outs}</ul>`;
+}
+
+function _kp7TooltipHtml(node, def) {
+    const done = node._kp7done;
+    const rows = def.inputs.map(inp => {
+        const current = Math.floor(node.bufs?.[inp.id]?.total || 0);
+        const needed  = inp.rate || 1;
+        const pct     = Math.min(100, Math.round((current / needed) * 100));
+        const full    = current >= needed;
+        return `<li style="${full ? 'color:var(--green)' : ''}">${inp.label}: ${current}/${needed} (${pct}%)</li>`;
+    });
+    const header = done
+        ? `<div class="tt-title" style="color:var(--green)">✓ KP-7 ACTIVATED</div>`
+        : `<div class="tt-title">ACCUMULATING</div>`;
+    return header + `<ul>${rows.join('')}</ul>`;
 }
 
 // ── Inventory bar ─────────────────────────────────────────────
@@ -361,8 +457,8 @@ const INV_ITEMS = [
     { key: 'Energy',      icon: '⚡', id: 'Energy',      assignId: 'assign-energy' },
     { key: 'Iron',        icon: '⬡', id: 'Iron',         assignId: 'assign-iron' },
     { key: 'Wood',        icon: '⬟', id: 'Wood',         assignId: 'assign-wood' },
-    { key: 'Biofuel',    icon: '🛢', id: 'Biofuel',      assignId: 'assign-biofuel' },
     { key: 'Copper',      icon: '◈', id: 'Copper',       assignId: 'assign-copper',   gatedOn: 'copper' },
+    { key: 'Biofuel',     icon: '🛢', id: 'Biofuel',      assignId: 'assign-biofuel' },
     { key: 'Iron Plates', icon: '▣', id: 'Iron Plates',  assignId: 'assign-iron-plates' },
     { key: 'Screws',      icon: '✦', id: 'Screws',       assignId: 'assign-screws' },
     { key: 'Coils',       icon: '⌀', id: 'Coils',        assignId: 'assign-coils',  gatedOn: 'copper' },
@@ -381,11 +477,15 @@ function _renderInventoryBar() {
         cell.innerHTML = `<span class="inv-bar-icon">${item.icon}</span><span class="inv-bar-name">${item.key}</span><a class="inv-bar-val" id="${item.id}">0/200</a><button class="inv-bar-upgrade">+</button>`;
         cell.addEventListener('click', () => _assignPlayer?.(item.key));
         cell.addEventListener('mouseenter', (e) => {
-            const res = _allResources?.dictionnary[item.key];
-            const lines = res?.cost?.length
+            const res      = _allResources?.dictionnary[item.key];
+            const lines    = res?.cost?.length
                 ? res.cost.map(([k, a]) => `<li>${k} ×${a}</li>`).join('')
                 : '<li>FREE</li>';
-            _showTooltip(`<div class="tt-title">COST / TICK</div><ul>${lines}</ul>`, e);
+            const overflow = res ? Math.max(0, Math.round(res.quantity) - res.capacity) : 0;
+            const queueHtml = overflow > 0
+                ? `<div class="tt-title" style="color:var(--red)">${overflow} IN QUEUE</div>`
+                : '';
+            _showTooltip(`<div class="tt-title">COST / TICK</div><ul>${lines}</ul>${queueHtml}`, e);
         });
         cell.addEventListener('mousemove', _moveTooltip);
         cell.addEventListener('mouseleave', _hideTooltip);
@@ -393,6 +493,18 @@ function _renderInventoryBar() {
         const upgradeBtn = cell.querySelector('.inv-bar-upgrade');
         upgradeBtn.addEventListener('click', (e) => {
             e.stopPropagation();
+            const d       = _allResources?.dictionnary;
+            const missing = d ? UPGRADE_COST.filter(([k, a]) => !d[k] || Math.min(d[k].quantity, d[k].capacity) < a).map(([k]) => k) : [];
+            if (missing.length > 0) {
+                const ms      = new Set(missing);
+                const costHtml = UPGRADE_COST.map(([k, a]) =>
+                    `<li${ms.has(k) ? ' class="tt-missing"' : ''}>${k} ×${a}</li>`
+                ).join('');
+                _showTooltip(`<div class="tt-title">UPGRADE CAPACITY</div><ul>${costHtml}</ul>`, e);
+                clearTimeout(_placeFlashTimer);
+                _placeFlashTimer = setTimeout(_hideTooltip, 1500);
+                return;
+            }
             _tryUpgradeCapacity(item.key);
         });
         upgradeBtn.addEventListener('mouseenter', (e) => {
@@ -424,25 +536,109 @@ function _renderInventoryBar() {
 
 const BUF_CAP = 100;
 
-// Phase 1: move resources between factory buffers along connections.
-// Energy bypasses this — it always flows directly to/from the global pool.
+// ── Buffer class ──────────────────────────────────────────────
+// Each port owns one Buffer instance. Resources are stored in insertion order.
+// Total across all resources is capped at `capacity`.
+class Buffer {
+    constructor(capacity = BUF_CAP) {
+        this.capacity = capacity;
+        this._q = []; // [{key, amt}]
+    }
+    get total() { return this._q.reduce((s, e) => s + e.amt, 0); }
+    // Add up to `amount` of `key`. Returns how much was actually added.
+    put(key, amount) {
+        if (!RESOURCE_COLORS[key] || !(amount > 0)) return 0;
+        const xfer = Math.min(amount, this.capacity - this.total);
+        if (xfer <= 0) return 0;
+        const e = this._q.find(e => e.key === key);
+        if (e) e.amt += xfer; else this._q.push({ key, amt: xfer });
+        return xfer;
+    }
+    // Take up to `amount` from the first entry matching `pred` (or first entry if omitted).
+    take(amount, pred = null) {
+        const e = pred ? this._q.find(pred) : this._q[0];
+        if (!e) return null;
+        const xfer = Math.min(amount, e.amt);
+        if (!(xfer > 0)) return null;
+        e.amt -= xfer;
+        if (e.amt <= 0) this._q.splice(this._q.indexOf(e), 1);
+        return { key: e.key, amount: xfer };
+    }
+    // Take up to `amount` of a specific resource key.
+    takeKey(key, amount) { return this.take(amount, e => e.key === key); }
+    // Returns true if at least `amount` of `key` is present.
+    has(key, amount) { const e = this._q.find(e => e.key === key); return e ? e.amt >= amount : false; }
+    // Return all items (non-destructive snapshot).
+    peek() { return this._q.filter(e => e.amt > 0); }
+    isEmpty() { return this._q.length === 0; }
+    // Drain everything and return the drained items.
+    flush() { const q = this._q.splice(0); return q.filter(e => e.amt > 0); }
+    toJSON() { return { q: this._q.filter(e => e.amt > 0), cap: this.capacity }; }
+    static fromJSON(data) {
+        const b = new Buffer(data?.cap ?? BUF_CAP);
+        b._q = (data?.q || []).filter(e => RESOURCE_COLORS[e.key] && e.amt > 0);
+        return b;
+    }
+}
+
+// Ensure every non-energy port on a node has a Buffer instance in node.bufs.
+// Called on placement and on load (handles both fresh nodes and JSON-restored nodes).
+function _initNodeBufs(node) {
+    const def = _getAnyDef(node.type);
+    if (!def) return;
+    node.bufs = node.bufs || {};
+    const allPorts = [...(def.inputs || []), ...(def.outputs || [])].filter(p => p.id !== 'energy');
+    for (const port of allPorts) {
+        const existing = node.bufs[port.id];
+        if (existing instanceof Buffer) continue;
+        // KP-7 input ports need larger capacity to accumulate their required amounts
+        const cap = (node.type === 'kp7_node') ? Math.max(BUF_CAP, port.rate || BUF_CAP) : BUF_CAP;
+        node.bufs[port.id] = (existing && 'q' in existing)
+            ? Buffer.fromJSON({ ...existing, cap })   // restore from saved JSON
+            : new Buffer(cap);                         // fresh
+    }
+    // One-time migration from old _inputBuf / _outputBuf format
+    if (node._inputBuf) {
+        for (const port of (def.inputs || [])) {
+            if (port.id === 'energy') continue;
+            const key = _resKey(port.id), amt = node._inputBuf[key];
+            if (amt > 0 && RESOURCE_COLORS[key]) node.bufs[port.id]?.put(key, amt);
+        }
+        delete node._inputBuf;
+    }
+    if (node._outputBuf) {
+        for (const port of (def.outputs || [])) {
+            if (port.id === 'energy') continue;
+            const key = _resKey(port.id), amt = node._outputBuf[key];
+            if (amt > 0 && RESOURCE_COLORS[key]) node.bufs[port.id]?.put(key, amt);
+        }
+        delete node._outputBuf;
+    }
+}
+
+// Phase 1: move resources along connections using per-port Buffer instances.
+// Each connection transfers up to connTransferRate from fromNode.bufs[fromPort]
+// into toNode.bufs[toPort]. Energy is handled via the global grid, not buffers.
 function _doConnectionTransfers() {
     connections.forEach(conn => {
-        const resKey = _resKey(conn.resourceId);
-        if (resKey === 'Energy') return;
+        if (_resKey(conn.resourceId) === 'Energy') return;
         const fromNode = nodes.find(n => n.id === conn.fromNode);
         const toNode   = nodes.find(n => n.id === conn.toNode);
         if (!fromNode || !toNode) return;
-        fromNode._outputBuf = fromNode._outputBuf || {};
-        toNode._inputBuf    = toNode._inputBuf    || {};
-        const avail = fromNode._outputBuf[resKey] || 0;
-        const space = BUF_CAP - (toNode._inputBuf[resKey] || 0);
-        const xfer  = Math.min(connTransferRate, avail, Math.max(0, space));
-        if (xfer > 0) {
-            fromNode._outputBuf[resKey] = avail - xfer;
-            toNode._inputBuf[resKey]    = (toNode._inputBuf[resKey] || 0) + xfer;
-            _flashConnection(conn.id);
-        }
+        const fromBuf = fromNode.bufs?.[conn.fromPort];
+        const toBuf   = toNode.bufs?.[conn.toPort];
+        if (!fromBuf || !toBuf || toBuf.total >= toBuf.capacity) return;
+
+        // If the connection carries a known resource, take that specific resource.
+        // For generic connections (port ids like 'out_0' / 'inv_out'), take whatever is first.
+        const connRes = RESOURCE_COLORS[_resKey(conn.resourceId)] ? _resKey(conn.resourceId) : null;
+        const taken   = connRes ? fromBuf.takeKey(connRes, connTransferRate)
+                                : fromBuf.take(connTransferRate);
+        if (!taken) return;
+
+        const actual = toBuf.put(taken.key, taken.amount);
+        if (actual < taken.amount) fromBuf.put(taken.key, taken.amount - actual); // put back remainder
+        if (actual > 0) _flashConnection(conn.id);
     });
 }
 
@@ -466,152 +662,213 @@ export function tickNodeGraph() {
     _doConnectionTransfers();
     const d = _allResources.dictionnary;
 
+    // Energy grid: tally production and consumption across all factories,
+    // then reconcile against inventory once at the end.
+    let gridEnergyProduced  = 0;
+    let gridEnergyConsumed  = 0;
+
     nodes.forEach(node => {
         const level = node.level || 1;
         const def   = _getLeveledDef(node.type, level);
         node.ticks  = (node.ticks || 0) + 1;
 
-        // ── Inventory node: bridge between factory buffers and global pool ──
+        // ── Inventory: bridge between per-port buffers and the global resource pool ──
         if (node.type === 'inventory') {
-            node._inputBuf  = node._inputBuf  || {};
-            node._outputBuf = node._outputBuf || {};
-            let active = false;
+            const inBuf  = node.bufs?.['inv_in'];
+            const outBuf = node.bufs?.['inv_out'];
+            let active   = false;
 
-            // Drain input buffer → global pool (factory network → inventory bar)
-            for (const [key, amt] of Object.entries(node._inputBuf)) {
-                if (amt > 0 && d[key]) {
-                    const xfer = Math.min(connTransferRate, amt, d[key].capacity - d[key].quantity);
-                    if (xfer > 0) {
-                        d[key].quantity += xfer;
-                        node._inputBuf[key] = amt - xfer;
+            // Drain inv_in → global pool (hold if pool is at capacity)
+            if (inBuf) {
+                for (const { key } of inBuf.peek()) {
+                    if (!d[key]) continue;
+                    const space = d[key].capacity - d[key].quantity;
+                    if (space <= 0) continue;
+                    const taken = inBuf.takeKey(key, Math.min(connTransferRate, space));
+                    if (taken) {
+                        d[key].quantity += taken.amount;
                         _updateResourceDisplay(key, d[key].quantity, d[key].capacity);
                         active = true;
                     }
                 }
             }
-            // Fill output buffer ← global pool (inventory bar → factory network)
-            connections.filter(c => c.fromNode === node.id).forEach(conn => {
-                const key = _resKey(conn.resourceId);
-                const buf = node._outputBuf[key] || 0;
-                if (buf < BUF_CAP && d[key] && d[key].quantity > 0) {
-                    const xfer = Math.min(connTransferRate, d[key].quantity, BUF_CAP - buf);
+
+            // Fill inv_out ← global pool
+            if (outBuf && outBuf.total < outBuf.capacity) {
+                // Determine which resources to pre-stage
+                const needed = new Set();
+                let fillAll  = false;
+                for (const conn of connections.filter(c => c.fromNode === node.id)) {
+                    const r = _resKey(conn.resourceId);
+                    if (RESOURCE_COLORS[r]) needed.add(r);
+                    else fillAll = true;
+                }
+                if (fillAll) for (const k of Object.keys(d)) { if (RESOURCE_COLORS[k]) needed.add(k); }
+                for (const key of needed) {
+                    if (outBuf.total >= outBuf.capacity) break;
+                    if (!d[key] || d[key].quantity <= 0) continue;
+                    const xfer = Math.min(connTransferRate, d[key].quantity, outBuf.capacity - outBuf.total);
                     if (xfer > 0) {
-                        d[key].quantity -= xfer;
-                        node._outputBuf[key] = buf + xfer;
-                        _updateResourceDisplay(key, d[key].quantity, d[key].capacity);
-                        active = true;
+                        const actual = outBuf.put(key, xfer);
+                        if (actual > 0) {
+                            d[key].quantity -= actual;
+                            _updateResourceDisplay(key, d[key].quantity, d[key].capacity);
+                            active = true;
+                        }
                     }
                 }
-            });
+            }
             _setNodeActive(node.id, active);
             return;
         }
 
-        // ── Merger: round-robin from input buffers → output buffer ──
+        // ── Merger: round-robin over input buffers → output buffer ──
         if (node.type === 'merger') {
-            node._inputBuf  = node._inputBuf  || {};
-            node._outputBuf = node._outputBuf || {};
-            const ins = connections.filter(c => c.toNode === node.id);
-            if (!ins.length) { _setNodeActive(node.id, false); return; }
-            node._rrIdx = (node._rrIdx || 0) % ins.length;
-            let found = false;
-            for (let i = 0; i < ins.length; i++) {
-                const idx    = (node._rrIdx + i) % ins.length;
-                const resKey = _resKey(ins[idx].resourceId);
-                const inAmt  = node._inputBuf[resKey]  || 0;
-                const outAmt = node._outputBuf[resKey] || 0;
-                if (inAmt > 0 && outAmt < BUF_CAP) {
-                    const xfer = Math.min(connTransferRate, inAmt, BUF_CAP - outAmt);
-                    node._inputBuf[resKey]  = inAmt - xfer;
-                    node._outputBuf[resKey] = outAmt + xfer;
-                    node._rrIdx = (idx + 1) % ins.length;
-                    found = true;
-                    break;
+            const inPorts = ROUTER_DEFS.merger.inputs;   // in_0, in_1, in_2
+            const outBuf  = node.bufs?.['out'];
+            let active    = !!(outBuf && !outBuf.isEmpty());
+            if (outBuf && outBuf.total < outBuf.capacity) {
+                const n = inPorts.length;
+                node._rrIdx = (node._rrIdx || 0) % n;
+                for (let i = 0; i < n; i++) {
+                    const idx   = (node._rrIdx + i) % n;
+                    const inBuf = node.bufs?.[inPorts[idx].id];
+                    if (!inBuf || inBuf.isEmpty()) continue;
+                    const taken  = inBuf.take(connTransferRate);
+                    if (!taken) continue;
+                    const actual = outBuf.put(taken.key, taken.amount);
+                    if (actual < taken.amount) inBuf.put(taken.key, taken.amount - actual);
+                    if (actual > 0) { active = true; node._rrIdx = (idx + 1) % n; break; }
                 }
             }
-            _setNodeActive(node.id, found);
+            _setNodeActive(node.id, active);
             return;
         }
 
-        // ── Splitter: input buffer → output buffer, round-robin for display ──
+        // ── Splitter: proportional round-robin from input buffer → per-port output buffers ──
         if (node.type === 'splitter') {
-            node._inputBuf  = node._inputBuf  || {};
-            node._outputBuf = node._outputBuf || {};
-            const ins  = connections.filter(c => c.toNode  === node.id);
-            const outs = connections.filter(c => c.fromNode === node.id);
-            if (!ins.length || !outs.length) { _setNodeActive(node.id, false); return; }
-            const resKey = _resKey(ins[0].resourceId);
-            const inAmt  = node._inputBuf[resKey]  || 0;
-            const outAmt = node._outputBuf[resKey] || 0;
-            if (inAmt > 0 && outAmt < BUF_CAP) {
-                const xfer = Math.min(connTransferRate, inAmt, BUF_CAP - outAmt);
-                node._inputBuf[resKey]  = inAmt - xfer;
-                node._outputBuf[resKey] = outAmt + xfer;
-                node._rrIdx = ((node._rrIdx || 0) + 1) % outs.length;
-                _setNodeActive(node.id, true);
-            } else {
+            const inBuf = node.bufs?.['in'];
+            const outs  = connections.filter(c => c.fromNode === node.id);
+            if (!inBuf || inBuf.isEmpty() || !outs.length) { _setNodeActive(node.id, false); return; }
+            const n     = outs.length;
+            node._rrIdx = (node._rrIdx || 0) % n;
+            const avail = inBuf.total;
+            const total = Math.min(avail, connTransferRate * n);
+            const base  = Math.floor(total / n);
+            const rem   = total % n;
+            let active  = false;
+            for (let i = 0; i < n; i++) {
+                const idx    = (node._rrIdx + i) % n;
+                const outBuf = node.bufs?.[outs[idx].fromPort];
+                if (!outBuf || outBuf.total >= outBuf.capacity) continue;
+                const give  = Math.min(base + (i < rem ? 1 : 0), outBuf.capacity - outBuf.total);
+                if (give <= 0) continue;
+                const taken  = inBuf.take(give);
+                if (!taken) continue;
+                const actual = outBuf.put(taken.key, taken.amount);
+                if (actual < taken.amount) inBuf.put(taken.key, taken.amount - actual);
+                if (actual > 0) active = true;
+            }
+            node._rrIdx = (node._rrIdx + rem) % n;
+            _setNodeActive(node.id, active);
+            return;
+        }
+
+        // ── KP-7: one-shot accumulator ──
+        if (node.type === 'kp7_node') {
+            if (node._kp7done) { _setNodeActive(node.id, false); return; }
+            const ready = def.inputs.every(inp =>
+                node.bufs?.[inp.id]?.has(_resKey(inp.id), inp.rate || 1) ?? false
+            );
+            if (ready) {
+                def.inputs.forEach(inp => { node.bufs?.[inp.id]?.flush(); });
+                node._kp7done = true;
+                _activateKp7?.();
+                _renderSidebar();
                 _setNodeActive(node.id, false);
+            } else {
+                _setNodeActive(node.id, def.inputs.some(inp => !(node.bufs?.[inp.id]?.isEmpty() ?? true)));
             }
             return;
         }
 
-        // ── Iron miner: produces directly to its output buffer ──
+        // ── Iron miner: self-produces into its output buffer ──
         if (node.type === 'iron_miner') {
-            node._outputBuf = node._outputBuf || {};
+            const buf  = node.bufs?.['iron'];
             const rate = def.outputs[0]?.rate || 1;
-            if ((node._outputBuf['Iron'] || 0) < BUF_CAP) {
-                node._outputBuf['Iron'] = Math.min(BUF_CAP, (node._outputBuf['Iron'] || 0) + rate);
-                _setNodeActive(node.id, true);
-            } else {
-                _setNodeActive(node.id, false);
-            }
+            if (buf && buf.total < buf.capacity) { buf.put('Iron', rate); _setNodeActive(node.id, true); }
+            else                                  { _setNodeActive(node.id, false); }
             return;
         }
 
-        // ── Generic factory: buffers only, energy direct to/from global pool ──
+        // ── Generic factory: reads input port buffers, writes output port buffers ──
         const allConnected = def.inputs.every(inp =>
             inp.id === 'energy' ||
             connections.some(c => c.toNode === node.id && c.toPort === inp.id)
         );
         if (!allConnected) { _setNodeActive(node.id, false); return; }
 
-        node._inputBuf  = node._inputBuf  || {};
-        node._outputBuf = node._outputBuf || {};
-
         const energyInp  = def.inputs.find(i => i.id === 'energy');
         const energyRate = energyInp ? (energyInp.rate || 1) : 0;
+
         const canFire =
-            (!energyRate || (d['Energy'] && d['Energy'].quantity >= energyRate)) &&
             def.inputs.every(inp =>
-                inp.id === 'energy' || (node._inputBuf[_resKey(inp.id)] || 0) >= (inp.rate || 1)
+                inp.id === 'energy' ||
+                (node.bufs?.[inp.id]?.has(_resKey(inp.id), inp.rate || 1) ?? false)
             ) &&
             def.outputs.every(out =>
-                out.id === 'energy' || (node._outputBuf[_resKey(out.id)] || 0) < BUF_CAP
+                out.id === 'energy' ||
+                (node.bufs?.[out.id]?.total ?? BUF_CAP) < BUF_CAP
             );
 
         if (canFire) {
-            if (energyRate) {
-                d['Energy'].quantity -= energyRate;
-                _updateResourceDisplay('Energy', d['Energy'].quantity, d['Energy'].capacity);
-            }
+            if (energyRate) gridEnergyConsumed += energyRate;
             def.inputs.forEach(inp => {
                 if (inp.id === 'energy') return;
-                const key = _resKey(inp.id);
-                node._inputBuf[key] = (node._inputBuf[key] || 0) - (inp.rate || 1);
+                node.bufs[inp.id].takeKey(_resKey(inp.id), inp.rate || 1);
             });
             def.outputs.forEach(out => {
-                if (out.id === 'energy') {
-                    // Energy output goes directly to global pool
-                    d['Energy'].quantity = Math.min(d['Energy'].capacity, d['Energy'].quantity + (out.rate || 1));
-                    _updateResourceDisplay('Energy', d['Energy'].quantity, d['Energy'].capacity);
-                } else {
-                    const key = _resKey(out.id);
-                    node._outputBuf[key] = Math.min(BUF_CAP, (node._outputBuf[key] || 0) + (out.rate || 1));
-                }
+                if (out.id === 'energy') gridEnergyProduced += out.rate || 1;
+                else node.bufs[out.id].put(_resKey(out.id), out.rate || 1);
             });
         }
         _setNodeActive(node.id, canFire);
     });
+
+    // Reconcile energy grid with inventory
+    const energyRes = d['Energy'];
+    if (energyRes) {
+        const net = gridEnergyProduced - gridEnergyConsumed;
+        energyRes.quantity = Math.floor(Math.max(0, Math.min(energyRes.capacity, energyRes.quantity + net)));
+        _updateResourceDisplay('Energy', energyRes.quantity, energyRes.capacity);
+    }
+
+    // Refresh whatever tooltip is currently open (port buffer, KP-7 progress, ...)
+    if (_hoveredTooltip) {
+        const tt = document.getElementById('hud-tooltip');
+        if (tt && !tt.classList.contains('hidden')) tt.innerHTML = _hoveredTooltip();
+    }
+}
+
+// Flush a port's Buffer back to the global pool.
+function _flushPortBuf(node, portDef) {
+    if (!_allResources) return;
+    const d = _allResources.dictionnary;
+    for (const { key, amt } of (node.bufs?.[portDef.id]?.flush() || [])) {
+        if (d[key]) { d[key].quantity += amt; _updateResourceDisplay(key, d[key].quantity, d[key].capacity); }
+    }
+}
+
+// Tooltip body for a port: reads node.bufs[portDef.id] directly.
+function _portBufHtml(node, portDef) {
+    const buf = node.bufs?.[portDef.id];
+    if (!buf) return `<ul><li>0 / ${BUF_CAP}</li><li style="opacity:0.5;font-size:0.85em">double-click to flush</li></ul>`;
+    const total   = Math.round(buf.total);
+    const entries = buf.peek();
+    const detail  = entries.length > 1
+        ? `<li style="opacity:0.7">${entries.map(e => `${e.key}: ${Math.round(e.amt)}`).join(' · ')}</li>`
+        : '';
+    return `<ul><li>${total} / ${buf.capacity}</li>${detail}<li style="opacity:0.5;font-size:0.85em">double-click to flush</li></ul>`;
 }
 
 function _resKey(portId) {
@@ -622,7 +879,16 @@ function _resKey(portId) {
 
 function _updateResourceDisplay(key, value, capacity) {
     const el = document.getElementById(key);
-    if (el) el.innerHTML = `${Math.round(value)}/${capacity}`;
+    if (!el) return;
+    const v        = Math.round(value);
+    const overflow = Math.max(0, v - capacity);
+    if (overflow > 0) {
+        el.innerHTML = `<span style="color:var(--red)">${v}</span>/${capacity}`;
+        el.title = `${overflow} in queue`;
+    } else {
+        el.innerHTML = `${v}/${capacity}`;
+        el.title = '';
+    }
 }
 
 // ── Sidebar ───────────────────────────────────────────────────
@@ -631,11 +897,11 @@ const SIDEBAR_SECTIONS = [
     { id: 'raw',         label: 'RAW RESOURCES' },
     { id: 'energy',      label: 'ENERGY'        },
     { id: 'manufacture', label: 'MANUFACTURE'   },
-    { id: 'alien',       label: 'ALIEN TECH'    },
+    { id: 'special',     label: 'SPECIAL'       },
 ];
 
 // Tracks which sections are collapsed
-const _sectionCollapsed = { raw: false, energy: false, manufacture: false, alien: false };
+const _sectionCollapsed = { raw: false, energy: false, manufacture: false, special: false };
 
 function _makeRoutingBar() {
     const bar = document.createElement('div');
@@ -660,7 +926,7 @@ function _makeRoutingBar() {
         btn.addEventListener('click', (e) => {
             e.stopPropagation();
             const missing = def.cost
-                .filter(c => { const r = _allResources?.dictionnary[c.id]; return !r || r.quantity < c.qty; })
+                .filter(c => { const r = _allResources?.dictionnary[c.id]; return !r || Math.min(r.quantity, r.capacity) < c.qty; })
                 .map(c => c.id);
             if (missing.length > 0) {
                 const ms = new Set(missing);
@@ -672,7 +938,7 @@ function _makeRoutingBar() {
                 _placeFlashTimer = setTimeout(_hideTooltip, 1500);
                 return;
             }
-            _placeNode(type, 1);
+            _startGhostPlacement(type, 1);
         });
         bar.appendChild(btn);
     });
@@ -703,8 +969,10 @@ function _renderSidebar() {
 
         // Items belonging to this section (hide gated types until discovered)
         const discovered = _getDiscovered ? _getDiscovered() : {};
-        const types = Object.entries(NODE_DEFS).filter(([, def]) =>
-            def.section === sectionId && (!def.gatedOn || discovered[def.gatedOn])
+        const types = Object.entries(NODE_DEFS).filter(([type, def]) =>
+            def.section === sectionId &&
+            (!def.gatedOn || discovered[def.gatedOn]) &&
+            !(type === 'kp7_node' && _isKp7Owned?.())
         );
 
         if (types.length === 0) {
@@ -784,8 +1052,9 @@ function _renderSidebarItem(container, type) {
         const ldef = _getLeveledDef(type, lvl);
         const missing = ldef.cost
             .filter(c => {
-                const res = _allResources?.dictionnary[c.id];
-                return !res || res.quantity < c.qty;
+                const res    = _allResources?.dictionnary[c.id];
+                const usable = res ? Math.min(res.quantity, res.capacity) : 0;
+                return !res || usable < c.qty;
             })
             .map(c => c.id);
         if (missing.length > 0) {
@@ -794,7 +1063,7 @@ function _renderSidebarItem(container, type) {
             _placeFlashTimer = setTimeout(_hideTooltip, 1500);
             return;
         }
-        _placeNode(type, lvl);
+        _startGhostPlacement(type, lvl);
     });
 }
 
@@ -819,6 +1088,14 @@ function _initCanvas() {
         world.appendChild(svg);
     }
 
+    // Recenter button
+    const recenterBtn = document.createElement('button');
+    recenterBtn.id        = 'factory-recenter-btn';
+    recenterBtn.className = 'hud-btn factory-recenter-btn';
+    recenterBtn.textContent = '⊹ RECENTER';
+    recenterBtn.addEventListener('click', _recenterView);
+    canvas.appendChild(recenterBtn);
+
     _applyTransform();
 }
 
@@ -828,6 +1105,42 @@ function _applyTransform() {
         world.style.transform = `translate(${vpX}px, ${vpY}px) scale(${vpZoom})`;
         world.style.transformOrigin = '0 0';
     }
+}
+
+function _recenterView() {
+    const canvas = document.getElementById('factory-canvas');
+    if (!canvas) return;
+
+    if (nodes.length === 0) {
+        vpX = 0; vpY = 0; vpZoom = 1;
+        _applyTransform();
+        return;
+    }
+
+    const PAD    = 40;
+    const NODE_W = 180;
+    const NODE_H = 150;
+
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    nodes.forEach(n => {
+        minX = Math.min(minX, n.x);
+        minY = Math.min(minY, n.y);
+        maxX = Math.max(maxX, n.x + NODE_W);
+        maxY = Math.max(maxY, n.y + NODE_H);
+    });
+
+    const rect  = canvas.getBoundingClientRect();
+    const bboxW = maxX - minX;
+    const bboxH = maxY - minY;
+    vpZoom = Math.max(0.2, Math.min(
+        1,
+        (rect.width  - PAD * 2) / bboxW,
+        (rect.height - PAD * 2) / bboxH
+    ));
+    vpX = rect.width  / 2 - (minX + bboxW / 2) * vpZoom;
+    vpY = rect.height / 2 - (minY + bboxH / 2) * vpZoom;
+    _applyTransform();
+    _redrawAllConnections();
 }
 
 // ── Zoom & Pan ────────────────────────────────────────────────
@@ -908,21 +1221,24 @@ export function init_canvas_cancel() {
 
 // ── Place node ────────────────────────────────────────────────
 
-function _placeNode(type, level = 1) {
+// worldX/worldY: optional drop point in world space (used by ghost placement).
+// Defaults to the viewport center. Returns true on success, false if the
+// node could not be placed (missing deposit or insufficient resources).
+function _placeNode(type, level = 1, worldX = null, worldY = null) {
     const ldef = _getLeveledDef(type, level);
 
     // Check / consume deposit for raw resource nodes
     const depositKey = RAW_DEPOSIT_KEYS[type];
     if (depositKey !== undefined) {
         const dep = _getDeposits();
-        if ((dep[depositKey] || 0) <= 0) return;  // no deposits left
+        if ((dep[depositKey] || 0) <= 0) return false;  // no deposits left
         _consumeDeposit(depositKey);
         _renderSidebar();
     }
 
     for (const c of ldef.cost) {
         const res = _allResources && _allResources.dictionnary[c.id];
-        if (res && res.quantity < c.qty) return;
+        if (res && Math.min(res.quantity, res.capacity) < c.qty) return false;
     }
     for (const c of ldef.cost) {
         const res = _allResources && _allResources.dictionnary[c.id];
@@ -934,13 +1250,269 @@ function _placeNode(type, level = 1) {
 
     const canvas = document.getElementById('factory-canvas');
     const rect   = canvas.getBoundingClientRect();
-    const cx     = (rect.width  / 2 - vpX) / vpZoom;
-    const cy     = (rect.height / 2 - vpY) / vpZoom;
-    const offset = nodes.length * 20;
+    const cx     = worldX != null ? worldX : (rect.width  / 2 - vpX) / vpZoom;
+    const cy     = worldY != null ? worldY : (rect.height / 2 - vpY) / vpZoom;
 
-    const node = { id: nextId++, type, level, x: cx + offset, y: cy + offset, active: false };
+    const node = { id: nextId++, type, level, x: cx, y: cy, active: false };
     nodes.push(node);
     _renderNode(node);
+    return true;
+}
+
+// ── Copy / ghost placement ────────────────────────────────────
+// Right-click a placed node to "pick up" a copy of it — a translucent ghost
+// then follows the cursor until a left-click drops (places) it on the canvas.
+// Right-clicking empty space, or pressing Escape, cancels the pickup.
+
+function _createGhostNode(type, level) {
+    const def = _getAnyDef(type);
+    if (!def) return null;
+    const ghost = document.createElement('div');
+    ghost.className = 'factory-node factory-node-ghost';
+    ghost.innerHTML = `
+        <div class="fn-header">
+            <span class="fn-icon">${def.icon}</span>
+            <span class="fn-label">${def.label}</span>
+            ${ROUTER_DEFS[type] ? '' : `<span class="fn-level-badge">L${level}</span>`}
+        </div>`;
+    document.body.appendChild(ghost);
+    return ghost;
+}
+
+function _startGhostPlacement(type, level) {
+    _cancelPlacement();
+    _cancelPending();
+    const ghost = _createGhostNode(type, level);
+    if (!ghost) return;
+    _pendingPlacement = { type, level, ghost };
+    document.body.classList.add('is-placing-copy');
+}
+
+function _startNodeCopy(node) {
+    _startGhostPlacement(node.type, node.level || 1);
+}
+
+function _cancelPlacement() {
+    if (!_pendingPlacement) return;
+    _pendingPlacement.ghost?.remove();
+    _pendingPlacement = null;
+    document.body.classList.remove('is-placing-copy');
+    _clearPreviewClip();
+}
+
+function _initGhostPlacement() {
+    const canvas = document.getElementById('factory-canvas');
+    if (!canvas) return;
+
+    // Ghost follows the cursor; preview clip conduit if hovering near one
+    document.addEventListener('mousemove', (e) => {
+        const ghost = _pendingPlacement?.ghost;
+        if (!ghost) return;
+        ghost.style.left = e.clientX + 'px';
+        ghost.style.top  = e.clientY + 'px';
+        const rect = canvas.getBoundingClientRect();
+        const worldX = (e.clientX - rect.left - vpX) / vpZoom;
+        const worldY = (e.clientY - rect.top  - vpY) / vpZoom;
+        const clipConn = _findConnectionAt(worldX, worldY);
+        if (clipConn) _updatePreviewClip(clipConn, worldX, worldY, null);
+        else          _clearPreviewClip();
+    });
+
+    // Right-click: pick up a copy of the clicked node, or cancel an active pickup
+    canvas.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        const nodeEl = e.target.closest('.factory-node:not(.factory-node-ghost)');
+        const node   = nodeEl ? nodes.find(n => n.id === Number(nodeEl.id.slice(5))) : null;
+        if (node) _startNodeCopy(node);
+        else      _cancelPlacement();
+    });
+
+    // Left-click: drop the held copy at the cursor's world position.
+    // Captured at the document level (before node/port handlers) so the click
+    // doesn't also drag a node, open a connection, or delete anything beneath it.
+    document.addEventListener('mousedown', (e) => {
+        if (!_pendingPlacement || e.button !== 0) return;
+        const rect = canvas.getBoundingClientRect();
+        if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        _suppressNextClick = true;
+        const worldX = (e.clientX - rect.left - vpX) / vpZoom;
+        const worldY = (e.clientY - rect.top  - vpY) / vpZoom;
+        const clipConn = _findConnectionAt(worldX, worldY);
+        if (_placeNode(_pendingPlacement.type, _pendingPlacement.level, worldX, worldY)) {
+            if (clipConn) _clipConnectionThroughNode(clipConn, nodes[nodes.length - 1], worldX, worldY);
+            _cancelPlacement();
+        }
+    }, true);
+
+    // Swallow the click that follows the consumed mousedown above
+    document.addEventListener('click', (e) => {
+        if (!_suppressNextClick) return;
+        _suppressNextClick = false;
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+    }, true);
+
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') _cancelPlacement();
+    });
+}
+
+// ── Conduit clipping ───────────────────────────────────────────
+// Dropping a node directly on top of an existing pipe "clips" it: the pipe
+// is removed and rerouted A -> node -> B through the node's first
+// compatible input/output ports (falling back to the first port of each
+// direction if none match the pipe's resource).
+
+function _portAccepts(port, resourceId) {
+    if (port.generic || port.id === 'inv_in' || port.id === 'inv_out') return true;
+    return _resKey(port.id) === _resKey(resourceId); // normalises 'coils'↔'Coils' etc.
+}
+
+// What resource is actually flowing through this connection?
+// Reads the source node's output buffer first (most reliable); falls back to
+// conn.resourceId which may be a generic/inventory port id and not a resource name.
+function _getConnResource(conn) {
+    const fromNode = nodes.find(n => n.id === conn.fromNode);
+    const items    = fromNode?.bufs?.[conn.fromPort]?.peek();
+    return (items && items.length > 0) ? items[0].key : conn.resourceId;
+}
+
+function _firstCompatiblePort(ports, resourceId) {
+    const candidates = (ports || []).filter(p => p.id !== 'energy');
+    if (!candidates.length) return null;
+    return candidates.find(p => _portAccepts(p, resourceId)) || candidates[0];
+}
+
+// Returns the connection passing within `threshold` world-units of (x, y), or null.
+// excludeNodeId: skip connections already attached to that node.
+function _findConnectionAt(x, y, threshold = 22, excludeNodeId = null) {
+    for (const conn of connections) {
+        if (excludeNodeId !== null && (conn.fromNode === excludeNodeId || conn.toNode === excludeNodeId)) continue;
+        const fromDot = document.querySelector(`.fn-port[data-node-id="${conn.fromNode}"][data-port-id="${conn.fromPort}"][data-side="output"]`);
+        const toDot   = document.querySelector(`.fn-port[data-node-id="${conn.toNode}"][data-port-id="${conn.toPort}"][data-side="input"]`);
+        if (!fromDot || !toDot) continue;
+        const p1 = _getPortCenterWorld(fromDot);
+        const p2 = _getPortCenterWorld(toDot);
+        const cp = Math.abs(p2.x - p1.x) * 0.5;
+        for (let i = 0; i <= 20; i++) {
+            const t = i / 20, mt = 1 - t;
+            const px = mt*mt*mt*p1.x + 3*mt*mt*t*(p1.x+cp) + 3*mt*t*t*(p2.x-cp) + t*t*t*p2.x;
+            const py = mt*mt*mt*p1.y + 3*mt*mt*t*p1.y      + 3*mt*t*t*p2.y      + t*t*t*p2.y;
+            if ((px-x)*(px-x) + (py-y)*(py-y) <= threshold*threshold) return conn;
+        }
+    }
+    return null;
+}
+
+function _clipConnectionThroughNode(conn, node, worldX, worldY) {
+    const resource = _getConnResource(conn);
+    const def      = _getLeveledDef(node.type, node.level || 1);
+    const inPort   = _firstCompatiblePort(def.inputs,  resource);
+    if (!inPort) return;
+    const outPort  = _firstCompatiblePort(def.outputs, resource); // may be null (terminal node)
+
+    const { fromNode, fromPort, toNode, toPort } = conn;
+    const resA = (inPort.generic  || inPort.id  === 'inv_in')  ? resource : inPort.id;
+
+    _deleteConnection(conn.id, true);
+    connections.push({ id: nextId++, fromNode, fromPort, toNode: node.id, toPort: inPort.id, resourceId: resA });
+    if (outPort) {
+        const resB = (outPort.generic || outPort.id === 'inv_out') ? resource : outPort.id;
+        connections.push({ id: nextId++, fromNode: node.id, fromPort: outPort.id, toNode, toPort, resourceId: resB });
+    }
+    _updateRouterColors();
+    _showClipEffect(worldX, worldY);
+    _flashClip(node.id);
+}
+
+function _showClipEffect(x, y) {
+    const world = document.getElementById('factory-world');
+    if (!world) return;
+    const fx = document.createElement('div');
+    fx.className   = 'fn-clip-fx';
+    fx.textContent = '✂';
+    fx.style.left  = x + 'px';
+    fx.style.top   = y + 'px';
+    world.appendChild(fx);
+    setTimeout(() => fx.remove(), 500);
+}
+
+function _flashClip(nodeId) {
+    const el = document.getElementById(`node-${nodeId}`);
+    if (!el) return;
+    el.classList.add('fn-clip-flash');
+    setTimeout(() => el.classList.remove('fn-clip-flash'), 450);
+}
+
+// ── Conduit-clip preview ───────────────────────────────────────
+// Draws dashed preview arcs into the SVG showing how the conduit would be
+// rerouted if the node is dropped at the current position.
+// `node` may be null during ghost placement (drop point ≈ worldX/worldY).
+
+function _drawPreviewPath(id, svg, p1, p2, color) {
+    let path = document.getElementById(id);
+    if (!path) {
+        path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.id = id;
+        path.setAttribute('stroke', color);
+        path.setAttribute('fill', 'none');
+        path.style.strokeWidth     = '2';
+        path.style.strokeDasharray = '8,4';
+        path.style.opacity         = '0.75';
+        path.style.filter          = `drop-shadow(0 0 5px ${color})`;
+        path.style.pointerEvents   = 'none';
+        path.style.animation       = 'preview-march 0.6s linear infinite';
+        svg.appendChild(path);
+    }
+    const cp = Math.abs(p2.x - p1.x) * 0.5;
+    path.setAttribute('d', `M${p1.x},${p1.y} C${p1.x+cp},${p1.y} ${p2.x-cp},${p2.y} ${p2.x},${p2.y}`);
+    path.setAttribute('stroke', color);
+    path.style.filter = `drop-shadow(0 0 5px ${color})`;
+}
+
+function _updatePreviewClip(conn, worldX, worldY, node = null) {
+    const type    = node ? node.type        : _pendingPlacement?.type;
+    const level   = node ? (node.level || 1): (_pendingPlacement?.level || 1);
+    if (!type) { _clearPreviewClip(); return; }
+
+    const resource = _getConnResource(conn);
+    const def      = _getLeveledDef(type, level);
+    const inPort   = _firstCompatiblePort(def.inputs, resource);
+    if (!inPort) { _clearPreviewClip(); return; }
+    const outPort  = _firstCompatiblePort(def.outputs, resource);
+
+    const svg     = document.getElementById('factory-svg');
+    if (!svg) return;
+    const color   = _connColor(conn);
+
+    const fromDot = document.querySelector(`.fn-port[data-node-id="${conn.fromNode}"][data-port-id="${conn.fromPort}"][data-side="output"]`);
+    if (!fromDot) { _clearPreviewClip(); return; }
+
+    // A → node input
+    const inDot = node ? document.querySelector(`.fn-port[data-node-id="${node.id}"][data-port-id="${inPort.id}"][data-side="input"]`) : null;
+    const pIn   = inDot ? _getPortCenterWorld(inDot) : { x: worldX, y: worldY };
+    _drawPreviewPath('preview-conn-a', svg, _getPortCenterWorld(fromDot), pIn, color);
+
+    // node output → B (only if outPort exists)
+    if (outPort) {
+        const toDot = document.querySelector(`.fn-port[data-node-id="${conn.toNode}"][data-port-id="${conn.toPort}"][data-side="input"]`);
+        if (toDot) {
+            const outDot = node ? document.querySelector(`.fn-port[data-node-id="${node.id}"][data-port-id="${outPort.id}"][data-side="output"]`) : null;
+            const pOut   = outDot ? _getPortCenterWorld(outDot) : { x: worldX, y: worldY };
+            _drawPreviewPath('preview-conn-b', svg, pOut, _getPortCenterWorld(toDot), color);
+        }
+    } else {
+        document.getElementById('preview-conn-b')?.remove();
+    }
+}
+
+function _clearPreviewClip() {
+    document.getElementById('preview-conn-a')?.remove();
+    document.getElementById('preview-conn-b')?.remove();
 }
 
 // ── Upgrade node ──────────────────────────────────────────────
@@ -987,6 +1559,7 @@ function _upgradeNode(nodeId) {
 // ── Render node ───────────────────────────────────────────────
 
 function _renderNode(node) {
+    _initNodeBufs(node);   // ensure per-port Buffer instances exist (idempotent)
     const world   = document.getElementById('factory-world');
     const level   = node.level || 1;
     const baseDef  = _getAnyDef(node.type);
@@ -1064,13 +1637,20 @@ function _renderNode(node) {
         el.appendChild(footer);
     }
 
+    _applyNodeColor(el, ROUTER_DEFS[node.type] ? '#55ddbb' : _nodeColor(node.type));
     world.appendChild(el);
 
     header.querySelector('.fn-delete').addEventListener('click', (e) => {
         e.stopPropagation();
         _deleteNode(node.id);
     });
-    header.addEventListener('mouseenter', (e) => _showTooltip(_nodeTooltipHtml(def, level), e));
+    const renderHeaderTooltip = () => node.type === 'kp7_node'
+        ? _kp7TooltipHtml(node, def)
+        : _nodeTooltipHtml(def, level);
+    header.addEventListener('mouseenter', (e) => {
+        _setHoveredTooltip(renderHeaderTooltip);
+        _showTooltip(renderHeaderTooltip(), e);
+    });
     header.addEventListener('mousemove', _moveTooltip);
     header.addEventListener('mouseleave', _hideTooltip);
     _makeDraggable(el, node);
@@ -1082,12 +1662,13 @@ function _makePort(node, side, portDef) {
 
     const dot = document.createElement('div');
     dot.className = `fn-port fn-port-${side}`;
+    dot.dataset.nodeId    = node.id;
+    dot.dataset.side      = side;
+    dot.dataset.portId    = portDef.id;
+    dot.dataset.color     = portDef.color;
     dot.style.borderColor = portDef.color;
-    dot.dataset.nodeId = node.id;
-    dot.dataset.side   = side;
-    dot.dataset.portId = portDef.id;
-    dot.dataset.color  = portDef.color;
-    dot.title = portDef.label;
+    dot.style.boxShadow   = `0 0 4px ${portDef.color}88`;
+    dot.title = '';
 
     const label = document.createElement('span');
     label.className = 'fn-port-label';
@@ -1099,6 +1680,18 @@ function _makePort(node, side, portDef) {
     else                  { wrap.appendChild(label); wrap.appendChild(dot); }
 
     dot.addEventListener('click', (e) => { e.stopPropagation(); _handlePortClick(dot, node, side, portDef); });
+    dot.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        _flushPortBuf(node, portDef);
+        _showTooltip(`<div class="tt-title">${portDef.label} BUFFER</div>${_portBufHtml(node, portDef)}`, e);
+    });
+    const renderPortTooltip = () => `<div class="tt-title">${portDef.label} BUFFER</div>${_portBufHtml(node, portDef)}`;
+    dot.addEventListener('mouseenter', (e) => {
+        _setHoveredTooltip(renderPortTooltip);
+        _showTooltip(renderPortTooltip(), e);
+    });
+    dot.addEventListener('mousemove', _moveTooltip);
+    dot.addEventListener('mouseleave', _hideTooltip);
     return wrap;
 }
 
@@ -1134,7 +1727,7 @@ function _handlePortClick(dot, node, side, portDef) {
     const conn = { id: nextId++, fromNode: pendingPort.nodeId, fromPort: pendingPort.portId,
                    toNode: node.id, toPort: portDef.id, resourceId };
     connections.push(conn);
-    _drawConnection(conn);
+    _updateRouterColors();
     _cancelPending();
 }
 
@@ -1169,7 +1762,7 @@ function _drawConnection(conn) {
     if (!fromDot || !toDot) return;
 
     const svg   = document.getElementById('factory-svg');
-    const color = fromDot.dataset.color || '#00ff88';
+    const color = _connColor(conn);
     const p1    = _getPortCenterWorld(fromDot);
     const p2    = _getPortCenterWorld(toDot);
     const cp    = Math.abs(p2.x - p1.x) * 0.5;
@@ -1264,21 +1857,6 @@ function _deleteNode(nodeId) {
     const node = nodes.find(n => n.id === nodeId);
     const depositKey = node ? RAW_DEPOSIT_KEYS[node.type] : undefined;
 
-    // Refund buffer contents back to the global pool
-    if (node && _allResources) {
-        const d = _allResources.dictionnary;
-        [node._inputBuf, node._outputBuf].forEach(buf => {
-            if (!buf) return;
-            for (const [key, amt] of Object.entries(buf)) {
-                const res = d[key];
-                if (res && amt > 0) {
-                    res.quantity = Math.min(res.capacity, res.quantity + amt);
-                    _updateResourceDisplay(key, res.quantity, res.capacity);
-                }
-            }
-        });
-    }
-
     connections.filter(c => c.fromNode === nodeId || c.toNode === nodeId)
                .forEach(c => _deleteConnection(c.id, true));
     nodes = nodes.filter(n => n.id !== nodeId);
@@ -1329,11 +1907,23 @@ function _makeDraggable(el, node) {
         node.y = origY + (e.clientY - startY) / vpZoom;
         el.style.left = node.x + 'px';
         el.style.top  = node.y + 'px';
-        _redrawAllConnections();
+        _redrawAllConnections(); // clears preview paths — re-add below
+        const worldX = node.x + el.offsetWidth  / 2;
+        const worldY = node.y + el.offsetHeight / 2;
+        const clipConn = _findConnectionAt(worldX, worldY, 22, node.id);
+        if (clipConn) _updatePreviewClip(clipConn, worldX, worldY, node);
+        else          _clearPreviewClip();
     });
 
     document.addEventListener('mouseup', () => {
-        if (dragging) { dragging = false; el.style.zIndex = ''; }
+        if (!dragging) return;
+        dragging = false;
+        el.style.zIndex = '';
+        _clearPreviewClip();
+        const worldX = node.x + el.offsetWidth  / 2;
+        const worldY = node.y + el.offsetHeight / 2;
+        const clipConn = _findConnectionAt(worldX, worldY, 22, node.id);
+        if (clipConn) _clipConnectionThroughNode(clipConn, node, worldX, worldY);
     });
 }
 
@@ -1341,6 +1931,7 @@ function _makeDraggable(el, node) {
 
 export function resetFactory() {
     _cancelPending();
+    _cancelPlacement();
 
     // Remove all node DOM elements
     const world = document.getElementById('factory-world');
@@ -1385,7 +1976,8 @@ export function load_factories(data) {
     _applyTransform();
     data.nodes.forEach(n => {
         nodes.push(n);
-        _renderNode(n);
+        _renderNode(n);  // calls _initNodeBufs which migrates old _inputBuf/_outputBuf
     });
     data.connections.forEach(c => { connections.push(c); _drawConnection(c); });
+    _updateRouterColors();
 }

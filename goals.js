@@ -133,6 +133,8 @@ function add_goals(dico_goals, x, player) {
     row.className = 'goal-row';
     const safeRowId = get_safe_Id(x.name, "row");
     row.setAttribute('id', safeRowId);
+    row.draggable = true;
+    row.dataset.goalName = x.name;
 
     // Checkbox
     const checkbox = document.createElement('input');
@@ -316,4 +318,46 @@ export function set_goals(dico_goals, player) {
 
     if (addBtn)    addBtn.onclick = _submitNewGoal;
     if (nameInput) nameInput.addEventListener('keydown', e => { if (e.key === 'Enter') _submitNewGoal(); });
+
+    // Drag-to-reorder
+    let _dragSrc = null;
+    main.addEventListener('dragstart', (e) => {
+        const row = e.target.closest('.goal-row');
+        if (!row) return;
+        _dragSrc = row;
+        e.dataTransfer.effectAllowed = 'move';
+        setTimeout(() => row.classList.add('drag-dragging'), 0);
+    });
+    main.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        const row = e.target.closest('.goal-row');
+        if (!row || row === _dragSrc) return;
+        main.querySelectorAll('.goal-row').forEach(r => r.classList.remove('drag-over-above', 'drag-over-below'));
+        const mid = row.getBoundingClientRect().top + row.getBoundingClientRect().height / 2;
+        row.classList.add(e.clientY < mid ? 'drag-over-above' : 'drag-over-below');
+    });
+    main.addEventListener('dragleave', (e) => {
+        const row = e.target.closest('.goal-row');
+        if (row && !row.contains(e.relatedTarget)) row.classList.remove('drag-over-above', 'drag-over-below');
+    });
+    main.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const row = e.target.closest('.goal-row');
+        if (!row || !_dragSrc || row === _dragSrc) return;
+        row.classList.remove('drag-over-above', 'drag-over-below');
+        _dragSrc.classList.remove('drag-dragging');
+        const mid = row.getBoundingClientRect().top + row.getBoundingClientRect().height / 2;
+        main.insertBefore(_dragSrc, e.clientY < mid ? row : row.nextSibling);
+        const newOrder = [];
+        main.querySelectorAll('.goal-row').forEach(r => {
+            const g = dico_goals.find(x => x.name === r.dataset.goalName);
+            if (g) newOrder.push(g);
+        });
+        dico_goals.splice(0, dico_goals.length, ...newOrder);
+    });
+    main.addEventListener('dragend', () => {
+        if (_dragSrc) _dragSrc.classList.remove('drag-dragging');
+        main.querySelectorAll('.goal-row').forEach(r => r.classList.remove('drag-over-above', 'drag-over-below'));
+        _dragSrc = null;
+    });
 }
