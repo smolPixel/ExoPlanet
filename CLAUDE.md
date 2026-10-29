@@ -14,17 +14,27 @@ This is a browser-based idle/RPG game. `ressources.js` is the single entry point
 
 | File | Role |
 |---|---|
-| `ressources.js` | Main orchestrator: resource tick, event log, save/load (`localStorage`), `ExoPlanet` game class, UI wiring |
-| `factories.js` | Visual node-graph editor (canvas pan/zoom, port connections, factory ticking) |
+| `ressources.js` | Main orchestrator: tick loop, event log, save/load (`localStorage`), character assignment, wipe/death, dev console, UI wiring |
+| `gamedata.js` | **All alpha content and balance numbers**: `BALANCE`, `RESOURCES`, `RECIPES`, `BUILDINGS`, `ZONES`, `ENEMIES`. Pure data, no imports |
+| `progression.js` | Phases (P0 → P1 → P2 → FINALE → ALPHA COMPLETE), milestones, Kelpy story beats (queued `kelpy()` messages), achievements, phase overlay, blueprints popup, story overlays |
+| `exploration.js` | Stamina / mental HP, deposits + discovery, expeditions (travel, drain, food, fainting, death), encounters, placeholder map modal |
+| `factories.js` | Visual node-graph editor (canvas pan/zoom, port connections, energy grid, factory ticking). Node defs are built from `BUILDINGS` / `RECIPES` |
+| `upgrades.js` | CONDUIT upgrade chip; KP-7 random perks on daily-goal completion (`onTaskComplete`) |
 | `character.js` | `character` class with 5 stats (physical/mental/spiritual/social_emotional/environmental) |
 | `goals.js` | Daily objectives: `daily` class, DOM rendering, stat effects on check/uncheck, streak tracking |
+| `options.js` | Options screen: save export/import, dynamic difficulty |
 | `exoplanet.js` | Unused stub — ignore |
 
 ### Data flow
 
-- **Resources** (`AllRessources.dictionnary`) tick every second; production rates depend on player assignment and factory graph output.
+- **Resources** (`AllRessources.dictionnary`, built from `RESOURCES`) are the base stockpile. The character can gather `manual` resources by hand (click the inventory cell). Everything else comes from the factory graph.
+- **Factory graph**: an INVENTORY node bridges the stockpile and pipes. Generators tick first and fill the energy pool; consumers only fire if they get their full energy draw. Extractors consume one deposit each when placed.
+- **Crafter nodes** (transformer / smelter / assembler) pick their recipe on the node; changing recipe flushes buffers back to the stockpile and removes the node's pipes.
+- **Milestone nodes** (`kind: 'milestone'`) accumulate their `needs`, then disappear and call `completeMilestone()`, which advances the phase.
+- **Unlocks** are phase-based: a building / recipe with `unlock: n` is available once `getPhase() >= n`.
+- **Exploration** drains stamina; Physical lowers drain, Mental raises discovery, Environmental lowers encounters. Fainting without KP-7 = death → `_wipeGameState({ resetStats: true })`, which keeps daily goals, the task list and options.
 - **Character stats** are driven by daily goal completions (`increaseStat`/`decreaseStat`) and decay on `DAILY RESET`.
-- **Save/load** serialises all state to a single `localStorage` key `"save"`.
+- **Save/load** serialises all state to `localStorage` key `"save"` with `version: SAVE_VERSION`. A save with a different version keeps only goals, tasks, stats and options, and starts a fresh colony.
 
 ### Event log (Comms Feed)
 
@@ -32,17 +42,18 @@ This is a browser-based idle/RPG game. `ressources.js` is the single entry point
 pushMessage(text, type, channel)
 // type:    'info' | 'milestone' | 'warning' | 'story'
 // channel: 'system' (default) | 'kelpy'
+kelpy(text, type)   // progression.js — queued, one Kelpy line every ~2s
 ```
 
-Two separate log arrays (`systemLog` / `kelpyLog`) back the two tabs. The active tab is `activeCommTab`. Sending to an inactive tab shows the amber `●` notification badge. Old saves with a single `eventLog` are migrated into `systemLog` on load.
+Two separate log arrays (`systemLog` / `kelpyLog`) back the two tabs. The active tab is `activeCommTab`. Sending to an inactive tab shows the amber `●` notification badge.
 
-### Adding a new resource
+### Adding content
 
-1. Add a `Resource` or `Creator` entry in `AllRessources.dictionnary` (`ressources.js`).
-2. Add its `id → element-id` mapping to `resIdMap`.
-3. Wire up a click handler in `addEventListeners`.
-4. Add an inventory bar cell in the factory panel (rendered by `_renderInventoryBar` in `factories.js`).
+- **Resource**: add an entry to `RESOURCES` in `gamedata.js`. The inventory bar, port ids (`resSlug`) and colors pick it up automatically.
+- **Recipe**: add an entry to `RECIPES` (`building`, `unlock`, `inputs`, `outputs`).
+- **Building**: add an entry to `BUILDINGS` with a `kind` (`extractor` / `generator` / `crafter` / `inventory` / `milestone`). The sidebar and canvas rendering pick it up automatically.
+- **Zone**: add an entry to `ZONES` (grid `pos`, `visibleFrom`, `requires`, `deposits`, `encounter`).
 
-### Adding a new factory node type
+### Dev console
 
-Add an entry to `NODE_DEFS` in `factories.js` — `label`, `icon`, `inputs`, `outputs`, `rate`, `cost`, and `description`. The sidebar and canvas rendering pick it up automatically.
+`phase <0-4>`, `res <name> <n>`, `deposit <name> <n>`, `stamina <v>`, `tickspeed <ms>`, `reset`, … (`help` lists everything).
