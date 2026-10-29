@@ -901,3 +901,50 @@ body.is-placing-copy, body.is-placing-copy * { cursor: copy !important; }
     margin: 5px 0 4px;
     white-space: normal;
 }
+/* ── Alpha: map tiles ── */
+.map-tile { --map-img: none; background-color: var(--bg-panel2); }
+#explore-map-grid .map-tile:nth-child(5) { --map-img: url('assets/crash-plateau.png'); }
+.map-tile-gated {
+    box-shadow: inset 0 0 0 9999px rgba(2, 10, 5, 0.55);
+    cursor: not-allowed;
+}
+.map-tile-gated .map-tile-name   { color: var(--text-dim); text-shadow: none; }
+.map-tile-gated .map-tile-status { color: var(--amber); border-color: rgba(255,170,0,0.35); text-align: center; max-width: 90%; }
+.explore-legend { font-size: 9px; color: var(--text-dim); letter-spacing: 0.06em; line-height: 1.5; }
+
+/* ── Alpha: factory nodes ── */
+.fn-recipe-select {
+    display: block; width: calc(100% - 12px); margin: 4px 6px 0;
+    background: var(--bg); color: var(--green); border: 1px solid var(--border-bright);
+    font-family: var(--font-mono); font-size: 9px; padding: 2px; outline: none; cursor: pointer;
+}
+.fn-recipe-select:focus { border-color: var(--green); }
+.fn-status.fn-status-nopower { background: var(--red); box-shadow: 0 0 6px var(--red); }
+.factory-node-milestone { border-color: var(--amber) !important; box-shadow: 0 0 14px rgba(255,170,0,0.25); }
+.factory-node-milestone .fn-label { color: var(--amber); }
+.inv-bar-cell:not(.inv-bar-manual) { cursor: default; }
+
+/* ── Alpha: blueprints popup ── */
+.bp-popup { max-width: 720px; max-height: 80vh; }
+.bp-body  { overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-right: 4px; }
+.bp-group-title { font-size: 10px; letter-spacing: 0.18em; color: var(--green); margin-bottom: 4px; }
+.bp-row { display: flex; gap: 8px; font-size: 10px; color: var(--text); padding: 2px 0 2px 10px; border-left: 1px solid var(--border); }
+.bp-arrow  { color: var(--text-dim); }
+.bp-out    { color: var(--amber); }
+.bp-locked { color: var(--text-muted); letter-spacing: 0.15em; }
+.bp-done   { opacity: 0.6; }
+.bp-check  { color: var(--green); margin-left: auto; }
+.bp-dim    { color: var(--text-muted); margin-left: auto; }
+
+/* ── Alpha: story overlays (death, alpha complete) ── */
+.story-overlay { z-index: 400; }
+.story-box   { align-items: center; text-align: center; max-width: 520px; padding: 32px; }
+.story-title { font-family: var(--font-display); font-size: 22px; letter-spacing: 0.3em; color: var(--amber); text-shadow: 0 0 12px rgba(255,170,0,0.5); }
+.story-body  { font-size: 12px; line-height: 1.7; color: var(--text); }
+.story-dim   { color: var(--text-dim); font-size: 10px; }
+.story-btn   { margin-top: 8px; }
+
+/* ── Alpha: inventory bar wraps (30 resources by P2) ── */
+#factory-inventory-bar { flex-wrap: wrap; overflow-x: visible; }
+#factory-inventory-bar .inv-bar-cell { padding: 4px 8px; flex: 1 0 auto; }
+#factory-inventory-bar .inv-bar-val  { min-width: 44px; }

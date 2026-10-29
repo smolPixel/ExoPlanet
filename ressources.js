@@ -1,26 +1,24 @@
 import { character } from "./character.js";
 import { daily, set_goals, Goals } from "./goals.js";
 import { init_factories, init_canvas_cancel, tickNodeGraph, save_factories, load_factories, upgradeRandomNode, setConnTransferRate, resetFactory, refreshDeposits } from "./factories.js";
-import { init_upgrades, save_upgrades, load_upgrades, reset_upgrades, init_phase_overlay, fire_phase_entry, activateKp7, isKp7Owned } from "./upgrades.js";
+import { init_upgrades, save_upgrades, load_upgrades, reset_upgrades } from "./upgrades.js";
 import { init_options, save_dyn_settings, load_dyn_settings } from "./options.js";
+import { init_progression, init_phase_overlay, fire_phase_entry, save_progression, load_progression, reset_progression, devSetPhase, getPhase, kelpy, showStoryOverlay } from "./progression.js";
+import { init_exploration, tickExploration, openExploreModal, onAssignmentChanged, describeExpedition, getDeposits, getDiscovered, consumeDeposit, refundDeposit, addDeposit, save_exploration, load_exploration, reset_exploration, updateVitals, devSetStamina } from "./exploration.js";
+import { RESOURCES, BALANCE, resSlug } from "./gamedata.js";
 
 var player = new character();
+
+// Bumped when the game content changes incompatibly. Older saves keep only
+// the player's real-life data (goals, task list, stats, options).
+const SAVE_VERSION = 2;
 
 // ── Resources ─────────────────────────────────────────────────
 
 class Resource {
-    constructor(name, quantity, cost, capacity) {
+    constructor(name, quantity, capacity) {
         this.name = name; this.quantity = quantity;
-        this.production = 0; this.cost = cost; this.capacity = capacity; this.playerBonus = 0;
-    }
-    load_ressource(data) {
-        for (const [k, v] of Object.entries(data)) { if (k in this) this[k] = v; }
-    }
-}
-class Creator {
-    constructor(name, quantity, cost, create) {
-        this.name = name; this.quantity = quantity;
-        this.production = 0; this.cost = cost; this.create = create;
+        this.capacity = capacity; this.playerBonus = 0;
     }
     load_ressource(data) {
         for (const [k, v] of Object.entries(data)) { if (k in this) this[k] = v; }
@@ -28,63 +26,15 @@ class Creator {
 }
 class AllRessources {
     constructor() {
-        this.dictionnary = {
-            'Iron':        new Resource("Iron",        0, [["Energy",1]], 200),
-            'Energy':      new Resource("Energy",      0, [], 200),
-            'Copper':      new Resource("Copper",      0, [["Energy",1]], 200),
-            'Wood':        new Resource("Wood",        0, [["Energy",1]], 200),
-            'Iron Plates': new Resource("Iron Plates", 0, [["Energy",1],['Iron',1]], 200),
-            'Screws':      new Resource("Screws",      0, [["Energy",1],['Iron',1]], 200),
-            'Coils':       new Resource("Coils",       0, [["Energy",1],['Copper',1]], 200),
-            'Wires':       new Resource("Wires",       0, [["Energy",1],['Coils',1]], 200),
-            'Biofuel':     new Resource("Biofuel",     0, [["Wood",5]], 200),
-            'Iron Mines':  new Creator("Iron Mines",   0, [['Iron Plates',5],['Screws',20],['Iron',20],['Wires',5]], [['Iron',1]])
-        };
+        this.dictionnary = Object.fromEntries(
+            RESOURCES.map(r => [r.key, new Resource(r.key, 0, BALANCE.defaultCapacity)])
+        );
     }
 }
 
 var all_resources = new AllRessources();
 var dicoGoals     = [];
 var all_goals     = new Goals(dicoGoals);
-
-// ── Vitals ────────────────────────────────────────────────────
-let stamina      = 100;
-let mentalHealth = 100;
-let _exploreTicks = 0;
-
-function _updateVitals() {
-    const barS = document.getElementById('bar-stamina');
-    const valS = document.getElementById('val-stamina');
-    const barM = document.getElementById('bar-mentalhealth');
-    const valM = document.getElementById('val-mentalhealth');
-    if (barS) barS.style.width = stamina + '%';
-    if (valS) valS.textContent = Math.round(stamina);
-    if (barM) barM.style.width = mentalHealth + '%';
-    if (valM) valM.textContent = Math.round(mentalHealth);
-}
-
-// ── Zone definitions ──────────────────────────────────────────
-// Max findable deposits per resource type, per zone.
-const ZONE_DEFS = {
-    'crash-plateau': { deposits: { iron: 3, wood: 4, copper: 3 } }
-};
-const ACTIVE_ZONE = 'crash-plateau';
-
-// ── Deposits (limited raw resource nodes) ─────────────────────
-// Tracks how many of each raw deposit have been found / not yet placed.
-let deposits   = { iron: 1, wood: 1, copper: 0 };
-let discovered = { iron: true, wood: true, copper: false };
-// Tracks total found per zone (cumulative; doesn't decrement when placed).
-let zoneFound  = { 'crash-plateau': { iron: 1, wood: 1, copper: 0 } };
-
-export function getDeposits()        { return deposits; }
-export function getDiscovered()      { return discovered; }
-export function consumeDeposit(key)  {
-    if ((deposits[key] || 0) <= 0) return false;
-    deposits[key]--;
-    return true;
-}
-export function refundDeposit(key)   { deposits[key] = (deposits[key] || 0) + 1; }
 
 // ── Event Log ─────────────────────────────────────────────────
 
@@ -153,28 +103,37 @@ function _initCommsTabs() {
     });
 }
 
-// ── Milestone tracking ────────────────────────────────────────
+// ── Milestone tracking (stockpile hints) ──────────────────────
 
 const _milestones = {
+    energy20:      false,
     energy100:     false,
-    iron50:        false,
+    ironBars10:    false,
     ironPlates10:  false,
-    firstFactory:  false,
+    screws10:      false,
 };
 
 function _checkMilestones() {
     const d = all_resources.dictionnary;
+    if (!_milestones.energy20 && d['Energy'].quantity >= 20) {
+        _milestones.energy20 = true;
+        kelpy('Power is flowing. Every machine draws from this grid each tick. A TRANSFORMER (wood → biomass) feeding a BIOMASS BURNER will keep it running without you cranking.', 'info');
+    }
     if (!_milestones.energy100 && d['Energy'].quantity >= 100) {
         _milestones.energy100 = true;
         pushMessage('⚡ Energy reserves hit 100. The grid is stabilising.', 'milestone');
     }
-    if (!_milestones.iron50 && d['Iron'].quantity >= 50) {
-        _milestones.iron50 = true;
-        pushMessage('⬡ Iron stockpile growing. Construction is possible.', 'milestone');
+    if (!_milestones.ironBars10 && d['Iron Bars'].quantity >= 10) {
+        _milestones.ironBars10 = true;
+        kelpy('Iron bars. An ASSEMBLER presses them into plates. To pipe base stock into a machine, place an INVENTORY node — its OUT port draws from the stockpile, its IN port stores back.', 'info');
     }
     if (!_milestones.ironPlates10 && d['Iron Plates'].quantity >= 10) {
         _milestones.ironPlates10 = true;
         pushMessage('▣ First iron plates produced. Industrial age begins.', 'milestone');
+    }
+    if (!_milestones.screws10 && d['Screws'].quantity >= 10) {
+        _milestones.screws10 = true;
+        pushMessage('✦ Screws on the line. KP-7 is within reach.', 'milestone');
     }
 }
 
@@ -309,76 +268,60 @@ function _initChecklist() {
     });
 }
 
-// ── Resource helpers ──────────────────────────────────────────
+// ── Character assignment ──────────────────────────────────────
+// One activity at a time: null (idle) | 'rest' | 'explore' | a resource key
+// (gathering / cranking by hand).
 
-const resIdMap = {
-    "Energy":"assign-energy","Iron":"assign-iron","Copper":"assign-copper",
-    "Wood":"assign-wood","Biofuel":"assign-biofuel","Iron Plates":"assign-iron-plates","Screws":"assign-screws",
-    "Coils":"assign-coils","Wires":"assign-wires",
-};
+function _assignEl(a) {
+    if (a === 'rest' || a === 'explore') return document.getElementById(`action-${a}`);
+    return document.getElementById(`assign-${resSlug(a)}`);
+}
 
 function _deactivateCurrent() {
     const old = player.current_assignment;
     if (old == null) return;
-    if (old === 'rest' || old === 'explore') {
-        document.getElementById(`action-${old}`)?.classList.remove('active');
-    } else {
-        const oldRes = all_resources.dictionnary[old];
-        if (oldRes) oldRes.playerBonus = 0;
-        document.getElementById(resIdMap[old])?.classList.remove('active');
-    }
+    const oldRes = all_resources.dictionnary[old];
+    if (oldRes) oldRes.playerBonus = 0;
+    _assignEl(old)?.classList.remove('active');
 }
 
 function _updateActionDisplay() {
     const el = document.getElementById('char-action-status');
     if (!el) return;
     const a = player.current_assignment;
-    el.textContent = a ? `ACTION: ${a.toUpperCase()}` : 'ACTION: IDLE';
+    el.textContent =
+        a === 'explore' ? `ACTION: ${describeExpedition() || 'EXPLORING'}` :
+        a === 'rest'    ? 'ACTION: RESTING' :
+        a === 'Energy'  ? 'ACTION: CRANKING GENERATOR' :
+        a               ? `ACTION: GATHERING ${a.toUpperCase()}` :
+                          'ACTION: IDLE';
 }
 
 function _restoreAssignmentUI() {
     const a = player.current_assignment;
-    if (!a) return;
-    if (a === 'rest' || a === 'explore') {
-        document.getElementById(`action-${a}`)?.classList.add('active');
-    } else {
+    if (a) {
         const res = all_resources.dictionnary[a];
         if (res) res.playerBonus = player.physical;
-        document.getElementById(resIdMap[a])?.classList.add('active');
+        _assignEl(a)?.classList.add('active');
     }
     _updateActionDisplay();
+}
+
+// Non-toggling: sets the assignment outright.
+function setAssignment(action) {
+    _deactivateCurrent();
+    player.current_assignment = action;
+    _restoreAssignmentUI();
+    onAssignmentChanged(action);
 }
 
 function assignPlayer(ressource) {
-    _deactivateCurrent();
-    if (player.current_assignment === ressource) {
-        player.current_assignment = null;
-        _updateActionDisplay();
-        return;
-    }
-    const res = all_resources.dictionnary[ressource];
-    player.current_assignment = ressource;
-    res.playerBonus = player.physical;
-    document.getElementById(resIdMap[ressource])?.classList.add('active');
-    _updateActionDisplay();
+    setAssignment(player.current_assignment === ressource ? null : ressource);
 }
 
-function setRestExplore(action) {
-    _deactivateCurrent();
-    if (player.current_assignment === action) {
-        player.current_assignment = null;
-        _updateActionDisplay();
-        return;
-    }
-    player.current_assignment = action;
-    document.getElementById(`action-${action}`)?.classList.add('active');
-    _updateActionDisplay();
+function toggleRest() {
+    setAssignment(player.current_assignment === 'rest' ? null : 'rest');
 }
-
-window.DecreaseCreator = DecreaseCreator;
-window.IncreaseCreator = IncreaseCreator;
-
-const reslength = Object.keys(all_resources.dictionnary).length;
 
 function updateResource(id, value, capacity) {
     const el = document.getElementById(id);
@@ -394,51 +337,18 @@ function updateResource(id, value, capacity) {
     }
 }
 
-function DecreaseCreator(id) {
-    const res = all_resources.dictionnary[id];
-    if (res.quantity === 0) return;
-    res.cost.forEach(x => { all_resources.dictionnary[x[0]].quantity += x[1]; });
-    res.quantity -= 1;
-    res.create.forEach(x => { all_resources.dictionnary[x[0]].production -= x[1]; });
-    updateResource(res.name, res.quantity, res.capacity);
-}
-
-function IncreaseCreator(id) {
-    const res = all_resources.dictionnary[id];
-    const d   = all_resources.dictionnary;
-    const canAfford = res.cost.every(([key, amt]) => d[key] && d[key].quantity >= amt * res.production);
-    if (canAfford) res.cost.forEach(([key, amt]) => { d[key].quantity -= amt * res.production; });
-    res.quantity += 1;
-    res.create.forEach(x => { d[x[0]].production += x[1]; });
-    if (canAfford) updateResource(res.name, res.quantity, res.capacity);
-}
-
+// Gathering by hand: Physical units per tick, no inputs.
 function TickResource(res) {
-    if (res.production > 0) {
-        const inputs  = res.cost.map(([key, amtPerUnit]) => [key, amtPerUnit * res.production]);
-        tryProduce([[res.name, res.production]], inputs);
-    }
     if (res.playerBonus > 0) {
         res.playerBonus = player.physical;
-        const otherCosts = res.cost.filter(([key]) => key !== 'Energy');
-
-        // Cap output by what non-energy inputs can support (sequential in spirit)
-        let maxOutput = res.playerBonus;
-        for (const [key, amtPerUnit] of otherCosts) {
-            if (amtPerUnit > 0) {
-                const _r = all_resources.dictionnary[key];
-                const avail = _r ? Math.min(_r.quantity, _r.capacity) : 0;
-                maxOutput = Math.min(maxOutput, Math.floor(avail / amtPerUnit));
-            }
-        }
-
-        if (maxOutput > 0) {
-            const energyCost = res.name === 'Energy' ? [] : [['Energy', 1]];
-            const inputs = [...energyCost, ...otherCosts.map(([key, amt]) => [key, amt * maxOutput])];
-            tryProduce([[res.name, maxOutput]], inputs);
-        }
+        tryProduce([[res.name, res.playerBonus]], []);
     }
     updateResource(res.name, res.quantity, res.capacity);
+}
+
+function _refreshAll() {
+    refreshDeposits();
+    _restoreAssignmentUI();
 }
 
 // ── Game class ────────────────────────────────────────────────
@@ -455,22 +365,20 @@ class ExoPlanet {
     }
     SaveGame() {
         localStorage.setItem("save", JSON.stringify({
-            dico:      this.ressources.dictionnary,
-            player:    this.player,
-            goals:     dicoGoals,
-            factories: save_factories(),
-            upgrades:  save_upgrades(),
+            version:     SAVE_VERSION,
+            dico:        this.ressources.dictionnary,
+            player:      this.player,
+            goals:       dicoGoals,
+            factories:   save_factories(),
+            upgrades:    save_upgrades(),
+            progression: save_progression(),
+            exploration: save_exploration(),
             systemLog,
             kelpyLog,
-            milestones: _milestones,
+            milestones:  _milestones,
             checklist,
             checklistNextId,
             dynSettings: save_dyn_settings(),
-            deposits,
-            discovered,
-            zoneFound,
-            stamina,
-            mentalHealth,
         }));
     }
     LoadGame() {
@@ -478,13 +386,11 @@ class ExoPlanet {
         if (!raw) return;
         const s = JSON.parse(raw);
 
-        if (s.dico) {
-            for (const k in s.dico) {
-                if (s.dico.hasOwnProperty(k) && all_resources.dictionnary[k])
-                    all_resources.dictionnary[k].load_ressource(s.dico[k]);
-            }
+        // Real-life data survives any content change
+        if (s.player) {
+            const { current_assignment, ...stats } = s.player;
+            this.player.load_player(s.version === SAVE_VERSION ? s.player : stats);
         }
-        if (s.player)    this.player.load_player(s.player);
         if (s.goals && Array.isArray(s.goals)) {
             dicoGoals.length = 0;
             s.goals.forEach(g => {
@@ -493,91 +399,90 @@ class ExoPlanet {
                 dicoGoals.push(d);
             });
         }
+        if (s.checklist)   { checklist = s.checklist; checklistNextId = s.checklistNextId || checklist.length + 1; _renderChecklist(); }
+        if (s.dynSettings) load_dyn_settings(s.dynSettings);
+
+        if (s.version !== SAVE_VERSION) {
+            // Pre-alpha save: start a fresh colony
+            _wipeGameState();
+            _refreshAll();
+            return;
+        }
+
+        if (s.dico) {
+            for (const k in s.dico) {
+                if (s.dico.hasOwnProperty(k) && all_resources.dictionnary[k])
+                    all_resources.dictionnary[k].load_ressource(s.dico[k]);
+            }
+        }
+        load_progression(s.progression);
+        load_exploration(s.exploration);
         if (s.factories)  load_factories(s.factories);
         if (s.upgrades)   load_upgrades(s.upgrades);
-        // Support old saves that used a single eventLog array
-        if (s.systemLog)  { systemLog = s.systemLog; }
-        else if (s.eventLog) { systemLog = s.eventLog; }
-        if (s.kelpyLog)   { kelpyLog = s.kelpyLog; }
+        if (s.systemLog)  systemLog = s.systemLog;
+        if (s.kelpyLog)   kelpyLog  = s.kelpyLog;
         _renderEventLog();
         for (const [name, res] of Object.entries(all_resources.dictionnary)) {
             updateResource(name, res.quantity, res.capacity);
         }
         if (s.milestones) Object.assign(_milestones, s.milestones);
-        if (s.checklist)   { checklist = s.checklist; checklistNextId = s.checklistNextId || checklist.length + 1; _renderChecklist(); }
-        if (s.dynSettings) load_dyn_settings(s.dynSettings);
-        if (s.deposits)    Object.assign(deposits, s.deposits);
-        if (s.discovered)  Object.assign(discovered, s.discovered);
-        if (s.zoneFound) {
-            for (const zone in s.zoneFound) {
-                if (!zoneFound[zone]) zoneFound[zone] = {};
-                Object.assign(zoneFound[zone], s.zoneFound[zone]);
-            }
-        } else {
-            // Migrate old saves: infer zoneFound from current deposits + placed nodes
-            zoneFound['crash-plateau'] = { iron: deposits.iron || 0, wood: deposits.wood || 0, copper: deposits.copper || 0 };
-        }
-        if (s.stamina      !== undefined) stamina      = s.stamina;
-        if (s.mentalHealth !== undefined) mentalHealth = s.mentalHealth;
-        refreshDeposits();
-        _refreshExploreTileState();
-        _updateVitals();
-        _restoreAssignmentUI();
+        _refreshAll();
     }
 }
 
 var exo_planet = new ExoPlanet(player, all_resources, all_goals);
 
+// ── Wipe / death ──────────────────────────────────────────────
+
+// Resets the colony. Daily objectives, the task list and options are kept.
+function _wipeGameState({ resetStats = false } = {}) {
+    _deactivateCurrent();
+    player.current_assignment = null;
+    if (resetStats) ['physical', 'mental', 'spiritual', 'social_emotional', 'environmental'].forEach(s => player.set_char(s, 1));
+
+    resetFactory();
+    reset_upgrades();
+    reset_progression();
+    reset_exploration();
+    for (const [name, res] of Object.entries(all_resources.dictionnary)) {
+        res.quantity = 0; res.capacity = BALANCE.defaultCapacity; res.playerBonus = 0;
+        updateResource(name, res.quantity, res.capacity);
+    }
+    Object.keys(_milestones).forEach(k => { _milestones[k] = false; });
+    systemLog = [];
+    kelpyLog  = [];
+    _renderEventLog();
+    _bootMessages();
+}
+
+function _bootMessages() {
+    pushMessage('🛸 EXOPLANET OS v0.2 — Systems initialising...', 'story');
+    pushMessage('Crash site secured. Life support: NOMINAL. Begin resource extraction.', 'info');
+    fire_phase_entry(0);
+}
+
+function _onDeath(zoneName) {
+    _wipeGameState({ resetStats: true });
+    _refreshAll();
+    exo_planet.SaveGame();
+    showStoryOverlay(
+        'SIGNAL LOST',
+        `You collapsed in the ${zoneName}, alone. No one came.<br><br>` +
+        'Kelpy rebooted the colony from the crash site\'s emergency backup. Your daily objectives and task list survived. Everything else is gone.<br><br>' +
+        '<span class="story-dim">Build KP-7 and you won\'t have to go through this again.</span>',
+        'REBOOT'
+    );
+}
+
 // ── Tick ──────────────────────────────────────────────────────
 
-// Explore deposit discovery chances per tick
-const EXPLORE_CHANCES = [
-    { key: 'iron',   chance: 0.001,  label: '⛏ Iron deposit found',   type: 'milestone' },
-    { key: 'wood',   chance: 0.005, label: '🌲 Wood deposit found',   type: 'info' },
-    { key: 'copper', chance: 0.001, label: '🪨 Copper deposit found', type: 'milestone' },
-];
-
 function TickEverything() {
-    for (let i = 0; i < reslength; i++) {
-        TickResource(all_resources.dictionnary[Object.keys(all_resources.dictionnary)[i]]);
-    }
+    for (const res of Object.values(all_resources.dictionnary)) TickResource(res);
     tickNodeGraph();
+    tickExploration();
     _checkMilestones();
+    _updateActionDisplay();
 
-    if (player.current_assignment === 'rest') {
-        stamina      = Math.min(100, stamina      + 1);
-        mentalHealth = Math.min(100, mentalHealth + 1);
-    }
-
-    if (player.current_assignment === 'explore') {
-        _exploreTicks++;
-        if (_exploreTicks % 10 === 0) {
-            stamina = Math.max(0, stamina - 1);
-            if (stamina === 0) {
-                setRestExplore('rest');
-                pushMessage('⚠ Stamina depleted — character forced to rest.', 'warning');
-            }
-        }
-        let found = false;
-        const zoneDef = ZONE_DEFS[ACTIVE_ZONE];
-        const zf = zoneFound[ACTIVE_ZONE];
-        EXPLORE_CHANCES.forEach(({ key, chance, label, type }) => {
-            if ((zf[key] || 0) >= (zoneDef.deposits[key] || 0)) return;
-            if (Math.random() < chance) {
-                deposits[key] = (deposits[key] || 0) + 1;
-                zf[key] = (zf[key] || 0) + 1;
-                discovered[key] = true;
-                pushMessage(`${label} (${deposits[key]} available)`, type);
-                found = true;
-            }
-        });
-        if (found) {
-            refreshDeposits();
-            _refreshExploreTileState();
-        }
-    }
-
-    _updateVitals();
     document.getElementById('physical').innerHTML         = player.physical.toFixed(1);
     document.getElementById('mental').innerHTML           = player.mental.toFixed(1);
     document.getElementById('spiritual').innerHTML        = player.spiritual.toFixed(1);
@@ -592,57 +497,8 @@ function TickEverything() {
 }
 
 function addEventListeners() {
-    document.getElementById('action-rest')?.addEventListener('click', () => setRestExplore('rest'));
-    document.getElementById('action-explore')?.addEventListener('click', () => _openExploreModal());
-}
-
-// ── Explore Modal ─────────────────────────────────────────────
-
-function _openExploreModal() {
-    const modal = document.getElementById('explore-modal');
-    if (!modal) return;
-    _refreshExploreTileState();
-    modal.classList.remove('hidden');
-}
-
-function _closeExploreModal() {
-    document.getElementById('explore-modal')?.classList.add('hidden');
-}
-
-function _refreshExploreTileState() {
-    const tile   = document.getElementById('tile-crash-plateau');
-    const status = document.getElementById('tile-crash-plateau-status');
-    if (!tile || !status) return;
-    const active = player.current_assignment === 'explore';
-    tile.classList.toggle('map-tile-active', active);
-    status.textContent = active ? 'EXPLORING' : 'AVAILABLE';
-
-    const zoneDef = ZONE_DEFS[ACTIVE_ZONE];
-    const zf = zoneFound[ACTIVE_ZONE];
-    const totalMax   = Object.values(zoneDef.deposits).reduce((a, b) => a + b, 0);
-    const totalFound = Object.values(zf).reduce((a, b) => a + b, 0);
-    const pct = totalMax > 0 ? Math.round((totalFound / totalMax) * 100) : 0;
-
-    const pctEl = document.getElementById('tile-crash-plateau-pct');
-    if (pctEl) pctEl.textContent = `${pct}% SURVEYED`;
-    const barEl = document.getElementById('tile-crash-plateau-bar');
-    if (barEl) barEl.style.width = `${pct}%`;
-}
-
-function _initExploreModal() {
-    document.getElementById('explore-modal-close')?.addEventListener('click', _closeExploreModal);
-
-    document.getElementById('tile-crash-plateau')?.addEventListener('click', () => {
-        const wasExploring = player.current_assignment === 'explore';
-        setRestExplore('explore');
-        _refreshExploreTileState();
-        _closeExploreModal();
-        if (!wasExploring) pushMessage('Exploring Crash Plateau.', 'info');
-    });
-
-    document.getElementById('explore-modal')?.addEventListener('click', (e) => {
-        if (e.target === e.currentTarget) _closeExploreModal();
-    });
+    document.getElementById('action-rest')?.addEventListener('click', toggleRest);
+    document.getElementById('action-explore')?.addEventListener('click', openExploreModal);
 }
 
 // ── Dev Console ───────────────────────────────────────────────
@@ -672,6 +528,11 @@ function _initDevConsole() {
 
     const STATS = ['physical','mental','spiritual','social_emotional','environmental'];
 
+    // Resource names may contain spaces: "res Copper Ore 50"
+    function nameAndNumber(parts) {
+        return { name: parts.slice(1, -1).join(' '), val: parseFloat(parts[parts.length - 1]) };
+    }
+
     function runCommand(raw) {
         const parts = raw.trim().split(/\s+/);
         const cmd   = parts[0]?.toLowerCase();
@@ -682,12 +543,15 @@ function _initDevConsole() {
             devLog('Commands:', 'dev-line-info');
             devLog('  stat <name> <value>   — set character stat (physical, mental, spiritual, social_emotional, environmental)', 'dev-line-info');
             devLog('  resetstats            — reset all character stats to 1', 'dev-line-info');
-            devLog('  res  <name|all> <amount>  — set resource quantity (e.g. res Iron 999, res all 200)', 'dev-line-info');
+            devLog('  setallstats <value>   — set all character stats to the given number', 'dev-line-info');
+            devLog('  res  <name|all> <amount>  — set resource quantity (e.g. res Iron Ore 99, res all 200)', 'dev-line-info');
             devLog('  cap  <name|all> <amount>  — set resource capacity (e.g. cap all 1000)', 'dev-line-info');
+            devLog('  deposit <name> <n>    — add n deposits of a raw resource (e.g. deposit Copper Ore 2)', 'dev-line-info');
             devLog('  list res              — show all resource names', 'dev-line-info');
             devLog('  fillall               — set all resources to max capacity', 'dev-line-info');
-            devLog('  reset                 — clear factory grid, reset all capacities to 200, sidebar to L1', 'dev-line-info');
-            devLog('  setallstats <value>   — set all character stats to the given number', 'dev-line-info');
+            devLog('  phase <0-4>           — jump to a phase (completes earlier milestones)', 'dev-line-info');
+            devLog('  stamina <0-100>       — set stamina', 'dev-line-info');
+            devLog('  reset                 — wipe the colony (keeps goals, tasks, stats)', 'dev-line-info');
             devLog('  tickspeed <ms>        — set tick interval in milliseconds (default 1000)', 'dev-line-info');
             devLog('  clear                 — clear console output', 'dev-line-info');
             return;
@@ -696,33 +560,35 @@ function _initDevConsole() {
         if (cmd === 'clear') { output.innerHTML = ''; return; }
 
         if (cmd === 'reset') {
-            resetFactory();
-            reset_upgrades();
-            const d = all_resources.dictionnary;
-            for (const [name, res] of Object.entries(d)) {
-                if (typeof res.capacity === 'number') {
-                    res.capacity = 200;
-                    if (typeof res.quantity === 'number') res.quantity = 0;
-                    updateResource(name, res.quantity, res.capacity);
-                }
-            }
-            deposits.iron   = 1;
-            deposits.wood   = 1;
-            deposits.copper = 0;
-            discovered.iron   = true;
-            discovered.wood   = true;
-            discovered.copper = false;
-            zoneFound['crash-plateau'] = { iron: 1, wood: 1, copper: 0 };
-            refreshDeposits();
-            _refreshExploreTileState();
-            systemLog = [];
-            kelpyLog  = [];
-            _renderEventLog();
-            pushMessage('🛸 EXOPLANET OS v0.1 — Systems initialising...', 'story');
-            pushMessage('Colony life support: NOMINAL. Begin resource extraction.', 'info');
-            fire_phase_entry(0);
+            _wipeGameState();
+            _refreshAll();
             _setTickSpeed(1000);
-            devLog('OK: factory grid cleared, all capacities reset to 200, transfer rate reset to 1, tick speed reset to 1000ms', 'dev-line-ok');
+            devLog('OK: colony wiped, tick speed reset to 1000ms', 'dev-line-ok');
+            return;
+        }
+
+        if (cmd === 'phase') {
+            const p = parseInt(parts[1]);
+            if (isNaN(p) || p < 0 || p > 4) { devLog('Usage: phase <0-4>', 'dev-line-err'); return; }
+            devSetPhase(p);
+            devLog(`OK: phase = ${getPhase()}`, 'dev-line-ok');
+            return;
+        }
+
+        if (cmd === 'stamina') {
+            const v = parseFloat(parts[1]);
+            if (isNaN(v)) { devLog('Usage: stamina <0-100>', 'dev-line-err'); return; }
+            devSetStamina(v);
+            devLog(`OK: stamina = ${v}`, 'dev-line-ok');
+            return;
+        }
+
+        if (cmd === 'deposit') {
+            const { name, val } = nameAndNumber(parts);
+            const r = RESOURCES.find(r => r.key === name);
+            if (!r || r.kind !== 'raw' || isNaN(val)) { devLog('Usage: deposit <raw resource> <n>', 'dev-line-err'); return; }
+            addDeposit(name, val);
+            devLog(`OK: +${val} ${name} deposit(s)`, 'dev-line-ok');
             return;
         }
 
@@ -735,12 +601,8 @@ function _initDevConsole() {
         }
 
         if (cmd === 'fillall') {
-            const d = all_resources.dictionnary;
-            for (const [name, res] of Object.entries(d)) {
-                if (typeof res.quantity === 'number' && typeof res.capacity === 'number') {
-                    res.quantity = res.capacity;
-                }
-            }
+            for (const res of Object.values(all_resources.dictionnary)) res.quantity = res.capacity;
+            refreshDeposits();
             devLog('OK: all resources set to max capacity', 'dev-line-ok');
             return;
         }
@@ -775,12 +637,10 @@ function _initDevConsole() {
         }
 
         if (cmd === 'res') {
-            const name = parts.slice(1, -1).join(' ');
-            const val  = parseFloat(parts[parts.length - 1]);
+            const { name, val } = nameAndNumber(parts);
             if (!name || isNaN(val)) { devLog('Usage: res <name|all> <amount>', 'dev-line-err'); return; }
             if (name === 'all') {
-                for (const [k, r] of Object.entries(all_resources.dictionnary))
-                    if (typeof r.quantity === 'number') r.quantity = Math.min(val, r.capacity);
+                for (const r of Object.values(all_resources.dictionnary)) r.quantity = Math.min(val, r.capacity);
                 devLog(`OK: all quantities = ${val}`, 'dev-line-ok');
             } else {
                 const res = all_resources.dictionnary[name];
@@ -788,16 +648,15 @@ function _initDevConsole() {
                 res.quantity = Math.min(val, res.capacity);
                 devLog(`OK: ${name} quantity = ${res.quantity}`, 'dev-line-ok');
             }
+            refreshDeposits();
             return;
         }
 
         if (cmd === 'cap') {
-            const name = parts.slice(1, -1).join(' ');
-            const val  = parseFloat(parts[parts.length - 1]);
+            const { name, val } = nameAndNumber(parts);
             if (!name || isNaN(val)) { devLog('Usage: cap <name|all> <amount>', 'dev-line-err'); return; }
             if (name === 'all') {
-                for (const [k, r] of Object.entries(all_resources.dictionnary))
-                    if (typeof r.capacity === 'number') r.capacity = val;
+                for (const r of Object.values(all_resources.dictionnary)) r.capacity = val;
                 devLog(`OK: all capacities = ${val}`, 'dev-line-ok');
             } else {
                 const res = all_resources.dictionnary[name];
@@ -835,8 +694,16 @@ function _loadSaveJSON(json) {
 
 window.onload = () => {
     exo_planet.set_Game();
-    init_factories(all_resources, tryProduce, getDeposits, consumeDeposit, refundDeposit, getDiscovered, assignPlayer, activateKp7, isKp7Owned);
+    init_progression(pushMessage, _refreshAll);
+    init_exploration({
+        player, resources: all_resources, pushMessage, setAssignment,
+        onDepositsChanged: _refreshAll, onDeath: _onDeath,
+    });
+    init_factories({
+        allResources: all_resources, tryProduce, getDeposits, consumeDeposit, refundDeposit, getDiscovered, assignPlayer,
+    });
     init_upgrades(all_resources, upgradeRandomNode, pushMessage, setConnTransferRate);
+    init_phase_overlay();
     exo_planet.LoadGame();
     set_goals(dicoGoals, player);
     addEventListeners();
@@ -845,14 +712,9 @@ window.onload = () => {
     _initCommsTabs();
     _initDevConsole();
     init_options(_getSaveJSON, _loadSaveJSON);
-    init_phase_overlay();
-    _initExploreModal();
-    // Boot messages — only push if log is empty (i.e. fresh game)
-    if (systemLog.length === 0) {
-        pushMessage('🛸 EXOPLANET OS v0.1 — Systems initialising...', 'story');
-        pushMessage('Colony life support: NOMINAL. Begin resource extraction.', 'info');
-    }
-    if (kelpyLog.length === 0) fire_phase_entry(0);
+    updateVitals();
+    // Boot messages — only on a brand-new game (a wipe pushes its own)
+    if (systemLog.length === 0 && kelpyLog.length === 0) _bootMessages();
 };
 
 let _tickInterval = setInterval(TickEverything, 1000);

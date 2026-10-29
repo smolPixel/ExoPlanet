@@ -6,135 +6,70 @@
 //  - Node levels 1-5 (sidebar arrows + in-place [+] upgrade)
 // ============================================================
 
-export const NODE_DEFS = {
-    biofuel_burner: {
-        label: 'BIOFUEL BURNER',
-        icon: '🔥',
-        section: 'energy',
-        cost: [{ id: 'Iron Plates', qty: 200 }, { id: 'Screws', qty: 50 }, { id: 'Wires', qty:50 }],
-        inputs:  [{ id: 'biofuel', label: 'BIOFUEL', color: '#d4a017', rate: 1 }],
-        outputs: [{ id: 'energy',  label: 'ENERGY',  color: '#00ff88', rate: 5 }],
-        description: 'Biofuel → Energy',
-    },
-    iron_miner: {
-        label: 'IRON MINER',
-        icon: '⛏',
-        section: 'raw',
-        cost: [{ id: 'Iron Plates', qty: 200 }, { id: 'Screws', qty:50 }, { id: 'Wires', qty: 50 }],
-        inputs:  [{ id: 'energy', label: 'ENERGY', color: '#00ff88', rate: 1 },],
-        outputs: [{ id: 'iron', label: 'IRON', color: '#aaaaaa', rate: 1 }],
-        description: 'Consumes 1 iron deposit',
-    },
-    wood_drone: {
-        label: 'WOOD DRONE',
-        icon: '🌲',
-        section: 'raw',
-        cost: [{ id: 'Coils', qty: 50 }, { id: 'Screws', qty: 50 }, { id: 'Wires', qty: 50 }],
-        inputs:  [{ id: 'energy', label: 'ENERGY', color: '#00ff88', rate: 1 },],
-        outputs: [{ id: 'wood', label: 'WOOD', color: '#8B6914', rate: 2 }],
-        description: 'Consumes 1 wood deposit',
-    },
-    copper_mine: {
-        label: 'COPPER MINE',
-        icon: '🪨',
-        section: 'raw',
-        gatedOn: 'copper',
-        cost: [{ id: 'Iron Plates', qty: 200 }, { id: 'Screws', qty:50 }, { id: 'Wires', qty: 50 }],
-        inputs:  [{ id: 'energy', label: 'ENERGY', color: '#00ff88', rate: 1 },],
-        outputs: [{ id: 'copper', label: 'COPPER', color: '#b87333', rate: 1 }],
-        description: 'Consumes 1 copper deposit',
-    },
-    inventory: {
-        label: 'INVENTORY',
-        icon: '📦',
-        section: 'special',
-        cost: [{ id: 'Iron Plates', qty: 200 }, { id: 'Screws', qty:100 }, { id: 'Wires', qty: 100 }],
-        inputs:  [{ id: 'inv_in',  label: 'IN',  color: '#aa55ff' }],
-        outputs: [{ id: 'inv_out', label: 'OUT', color: '#aa55ff' }],
-        capacity: 100,
-        description: '50× Iron Plates + 25× Screws — buffer between factories',
-    },
-    biofuel_refinery: {
-        label: 'BIOFUEL REFINERY',
-        icon: '⚗',
-        section: 'manufacture',
-        cost: [{ id: 'Iron Plates', qty: 200 }, { id: 'Screws', qty: 50 }, { id: 'Wires', qty: 50 }],
-        inputs:  [{ id: 'wood',    label: 'WOOD',    color: '#8B6914', rate: 5 },
-                  { id: 'energy',  label: 'ENERGY',  color: '#00ff88', rate: 1 }],
-        outputs: [{ id: 'biofuel', label: 'BIOFUEL', color: '#d4a017', rate: 1 }],
-        description: '5 Wood → 1 Biofuel',
-    },
-    kp7_node: {
-        label: 'KP-7',
-        icon: '🤖',
-        section: 'special',
-        cost: [],
-        inputs: [
-            { id: 'iron_plates', label: 'IRON PLATES', color: '#a0a8b0', rate: 100 },
-            { id: 'coils',       label: 'COILS',       color: '#dd9944', rate: 400 },
-            { id: 'wires',       label: 'WIRES',       color: '#b87333', rate: 200 },
-        ],
-        outputs: [],
-        description: 'One-time: accumulate resources to activate the autonomous maintenance robot.',
-    },
-    iron_plate_factory: {
-        label: 'IRON PLATES',
-        icon: '▣',
-        section: 'manufacture',
-        cost: [{ id: 'Iron Plates', qty: 200 }, { id: 'Screws', qty:50 }, { id: 'Wires', qty: 50 }],
-        inputs:  [
-            { id: 'iron',   label: 'IRON',   color: '#aaaaaa', rate: 1 },
-            { id: 'energy', label: 'ENERGY', color: '#00ff88', rate: 1 },
-        ],
-        outputs: [{ id: 'iron_plates', label: 'IRON PLATES', color: '#a0a8b0', rate: 1 }],
-        description: 'Iron + Energy → Iron Plates',
-    },
-    screws_factory: {
-        label: 'SCREWS',
-        icon: '✦',
-        section: 'manufacture',
-        cost: [{ id: 'Iron Plates', qty: 50 }, { id: 'Iron', qty: 20 }],
-        inputs:  [
-            { id: 'iron',   label: 'IRON',   color: '#aaaaaa', rate: 1 },
-            { id: 'energy', label: 'ENERGY', color: '#00ff88', rate: 1 },
-        ],
-        outputs: [{ id: 'screws', label: 'SCREWS', color: '#88aacc', rate: 1 }],
-        description: 'Iron + Energy → Screws',
-    },
-    coils_factory: {
-        label: 'COILS',
-        icon: '⌀',
-        section: 'manufacture',
-        gatedOn: 'copper',
-        cost: [{ id: 'Iron Plates', qty: 100 }, { id: 'Screws', qty: 30 }],
-        inputs:  [
-            { id: 'copper', label: 'COPPER', color: '#b87333', rate: 1 },
-            { id: 'energy', label: 'ENERGY', color: '#00ff88', rate: 1 },
-        ],
-        outputs: [{ id: 'coils', label: 'COILS', color: '#dd9944', rate: 1 }],
-        description: 'Copper + Energy → Coils',
-    },
-    wires_factory: {
-        label: 'WIRES',
-        icon: '〜',
-        section: 'manufacture',
-        gatedOn: 'copper',
-        cost: [{ id: 'Iron Plates', qty: 100 }, { id: 'Screws', qty: 30 }, { id: 'Coils', qty: 10 }],
-        inputs:  [
-            { id: 'coils',  label: 'COILS',  color: '#dd9944', rate: 1 },
-            { id: 'energy', label: 'ENERGY', color: '#00ff88', rate: 1 },
-        ],
-        outputs: [{ id: 'wires', label: 'WIRES', color: '#b87333', rate: 1 }],
-        description: 'Coils + Energy → Wires',
-    },
-};
+import { BUILDINGS, RECIPES, RECIPE_BY_ID, RESOURCES, resSlug } from './gamedata.js';
+import { isBuildingUnlocked, unlockedRecipesFor, hasMilestone, completeMilestone, isRecipeUnlocked } from './progression.js';
+
+// ── Node definitions (built from gamedata BUILDINGS / RECIPES) ─
+// Crafter nodes (transformer / smelter / assembler) get their ports from the
+// recipe selected on the node, so their base def has no ports.
+
+const RES_BY_SLUG = Object.fromEntries(RESOURCES.map(r => [resSlug(r.key), r.key]));
+const RES_BY_KEY  = Object.fromEntries(RESOURCES.map(r => [r.key, r]));
+
+function _port(key, rate) {
+    return { id: resSlug(key), label: key.toUpperCase(), color: RES_BY_KEY[key]?.color || '#55ddbb', rate };
+}
+function _cost(list) { return list.map(([id, qty]) => ({ id, qty })); }
+function _fmtFlow(list) { return list.map(([k, q]) => `${q > 1 ? q + ' ' : ''}${k}`).join(' + '); }
+function _recipeLabel(r) { return `${_fmtFlow(r.inputs)} → ${_fmtFlow(r.outputs)}`; }
+
+function _buildDef(type, recipeId = null) {
+    const b = BUILDINGS[type];
+    if (!b) return null;
+    const base = { label: b.label, icon: b.icon, section: b.section, kind: b.kind, cost: _cost(b.cost), inputs: [], outputs: [] };
+    switch (b.kind) {
+        case 'extractor':
+            return { ...base, gatedOn: b.extracts,
+                inputs:  [_port('Energy', b.energy)],
+                outputs: [_port(b.extracts, b.rate)],
+                description: `Consumes 1 ${b.extracts} deposit` };
+        case 'generator':
+            return { ...base,
+                inputs:  b.fuel ? [_port(b.fuel[0], b.fuel[1])] : [],
+                outputs: [_port('Energy', b.power)],
+                description: b.fuel ? `${b.fuel[0]} → ${b.power} Energy` : `${b.power} Energy, no fuel` };
+        case 'crafter': {
+            const r = recipeId ? RECIPE_BY_ID[recipeId] : null;
+            if (!r) return { ...base, description: b.description };
+            return { ...base,
+                inputs:  [...r.inputs.map(([k, q]) => _port(k, q)), _port('Energy', b.energy)],
+                outputs: r.outputs.map(([k, q]) => _port(k, q)),
+                description: _recipeLabel(r) };
+        }
+        case 'inventory':
+            return { ...base,
+                inputs:  [{ id: 'inv_in',  label: 'IN',  color: '#aa55ff' }],
+                outputs: [{ id: 'inv_out', label: 'OUT', color: '#aa55ff' }],
+                capacity: 100, description: b.description };
+        case 'milestone':
+            return { ...base, inputs: b.needs.map(([k, q]) => _port(k, q)), outputs: [], description: b.description };
+    }
+    return base;
+}
+
+export const NODE_DEFS = Object.fromEntries(Object.keys(BUILDINGS).map(t => [t, _buildDef(t)]));
+
+function _isCrafter(type)   { return BUILDINGS[type]?.kind === 'crafter'; }
+function _isMilestone(type) { return BUILDINGS[type]?.kind === 'milestone'; }
+function _isLeveled(type)   { return !!BUILDINGS[type] && !_isMilestone(type); }
+function _defaultRecipe(type) { return _isCrafter(type) ? (unlockedRecipesFor(type)[0]?.id || null) : null; }
 
 // ── Router nodes (merger / splitter) ─────────────────────────
 export const ROUTER_DEFS = {
     merger: {
         label: 'MERGER',
         icon: '⊕',
-        cost: [{ id: 'Screws', qty: 10 }],
+        cost: [{ id: 'Iron Bars', qty: 5 }],
         inputs:  [
             { id: 'in_0', label: 'A', color: '#55ddbb', generic: true },
             { id: 'in_1', label: 'B', color: '#55ddbb', generic: true },
@@ -146,7 +81,7 @@ export const ROUTER_DEFS = {
     splitter: {
         label: 'SPLITTER',
         icon: '⊗',
-        cost: [{ id: 'Screws', qty: 10 }],
+        cost: [{ id: 'Iron Bars', qty: 5 }],
         inputs:  [{ id: 'in', label: 'IN', color: '#55ddbb', generic: true }],
         outputs: [
             { id: 'out_0', label: 'A', color: '#55ddbb', generic: true },
@@ -160,17 +95,7 @@ export const ROUTER_DEFS = {
 function _getAnyDef(type) { return NODE_DEFS[type] || ROUTER_DEFS[type] || null; }
 
 // ── Resource color palette ────────────────────────────────────
-const RESOURCE_COLORS = {
-    'Energy':      '#00ff88',
-    'Iron':        '#a0a8b0',
-    'Wood':        '#8b5e14',
-    'Copper':      '#b87333',
-    'Biofuel':     '#d4a017',
-    'Iron Plates': '#a0a8b0',
-    'Screws':      '#88aacc',
-    'Coils':       '#dd9944',
-    'Wires':       '#b87333',
-};
+const RESOURCE_COLORS = Object.fromEntries(RESOURCES.map(r => [r.key, r.color]));
 
 function _resColor(portId) {
     const key = _resKey(portId);
@@ -218,20 +143,20 @@ const LEVEL_PLACE_COST = [
     [],
     [{ id: 'Iron Plates', qty: 5 }],
     [{ id: 'Iron Plates', qty: 15 }, { id: 'Screws', qty: 5 }],
-    [{ id: 'Iron Plates', qty: 35 }, { id: 'Screws', qty: 15 }, { id: 'Coils', qty: 5 }],
-    [{ id: 'Iron Plates', qty: 75 }, { id: 'Screws', qty: 35 }, { id: 'Coils', qty: 15 }, { id: 'Wires', qty: 10 }],
+    [{ id: 'Iron Plates', qty: 35 }, { id: 'Screws', qty: 15 }, { id: 'Copper Spool', qty: 5 }],
+    [{ id: 'Iron Plates', qty: 75 }, { id: 'Screws', qty: 35 }, { id: 'Copper Spool', qty: 15 }, { id: 'Steel', qty: 10 }],
 ];
 
 // Cost to upgrade from level N → N+1  (index 0 = L1→L2)
 const UPGRADE_COSTS = [
     [{ id: 'Iron Plates', qty: 10 }, { id: 'Screws', qty: 5 }],
-    [{ id: 'Iron Plates', qty: 25 }, { id: 'Screws', qty: 15 }, { id: 'Coils', qty: 5 }],
-    [{ id: 'Iron Plates', qty: 50 }, { id: 'Screws', qty: 30 }, { id: 'Coils', qty: 15 }, { id: 'Wires', qty: 10 }],
-    [{ id: 'Iron Plates', qty: 100 }, { id: 'Screws', qty: 60 }, { id: 'Coils', qty: 30 }, { id: 'Wires', qty: 25 }],
+    [{ id: 'Iron Plates', qty: 25 }, { id: 'Screws', qty: 15 }, { id: 'Copper Spool', qty: 5 }],
+    [{ id: 'Iron Plates', qty: 50 }, { id: 'Screws', qty: 30 }, { id: 'Copper Spool', qty: 15 }, { id: 'Steel', qty: 10 }],
+    [{ id: 'Iron Plates', qty: 100 }, { id: 'Screws', qty: 60 }, { id: 'Copper Spool', qty: 30 }, { id: 'Steel', qty: 25 }],
 ];
 
 // ── Connection transfer rate (units per tick per pipe) ────────
-let connTransferRate = 5;
+let connTransferRate = 5;   // keep in sync with DEFAULT_CONN_RATE in upgrades.js
 
 // Whatever tooltip is currently open, as a regenerate-the-HTML callback.
 // Single mechanism for every hoverable tooltip (ports, node headers, ...) so
@@ -281,24 +206,17 @@ let _consumeDeposit = null;
 let _refundDeposit  = null;
 let _getDiscovered  = null;
 let _assignPlayer   = null;
-let _activateKp7    = null;
-let _isKp7Owned     = null;
-
-// Raw resource node types → deposit key
-const RAW_DEPOSIT_KEYS = { iron_miner: 'iron', wood_drone: 'wood', copper_mine: 'copper' };
 
 // ── Init ─────────────────────────────────────────────────────
 
-export function init_factories(allResources, tryProduceFn, getDepositsFn, consumeDepositFn, refundDepositFn, getDiscoveredFn, assignPlayerFn, activateKp7Fn, isKp7OwnedFn) {
+export function init_factories({ allResources, tryProduce, getDeposits, consumeDeposit, refundDeposit, getDiscovered, assignPlayer }) {
     _allResources   = allResources;
-    _tryProduce     = tryProduceFn;
-    _getDeposits    = getDepositsFn    || (() => ({}));
-    _consumeDeposit = consumeDepositFn || (() => true);
-    _activateKp7    = activateKp7Fn   || null;
-    _isKp7Owned     = isKp7OwnedFn    || (() => false);
-    _refundDeposit  = refundDepositFn  || (() => {});
-    _getDiscovered  = getDiscoveredFn  || (() => ({}));
-    _assignPlayer   = assignPlayerFn   || null;
+    _tryProduce     = tryProduce;
+    _getDeposits    = getDeposits    || (() => ({}));
+    _consumeDeposit = consumeDeposit || (() => true);
+    _refundDeposit  = refundDeposit  || (() => {});
+    _getDiscovered  = getDiscovered  || (() => ({}));
+    _assignPlayer   = assignPlayer   || null;
     _renderSidebar();
     _initSidebarResize();
     _initCanvas();
@@ -340,13 +258,15 @@ function _initSidebarResize() {
     });
 }
 
-export function refreshDeposits() { _renderSidebar(); _renderInventoryBar(); }
+// Re-render everything that depends on deposits / unlocks.
+export function refreshDeposits() { _renderSidebar(); _renderInventoryBar(); _refreshRecipeSelectors(); }
 
 // ── Level helper ──────────────────────────────────────────────
 
-function _getLeveledDef(type, level) {
+function _getLeveledDef(type, level, recipe = null) {
     if (ROUTER_DEFS[type]) return { ...ROUTER_DEFS[type] };
-    const base  = NODE_DEFS[type];
+    const base  = _buildDef(type, recipe);
+    if (!_isLeveled(type)) return { ...base, maxConns: 1 };
     const mult  = LEVEL_RATE_MULT[level - 1]    || 1;
     const cmult = PLACEMENT_COST_MULT[level - 1] || 1;
 
@@ -367,6 +287,8 @@ function _getLeveledDef(type, level) {
 
     return { ...base, inputs, outputs, cost, maxConns: LEVEL_MAX_OUT_CONN[level - 1] || 1 };
 }
+
+function _nodeDef(node) { return _getLeveledDef(node.type, node.level || 1, node.recipe); }
 
 // ── Tooltip ───────────────────────────────────────────────────
 
@@ -405,7 +327,9 @@ function _nodeTooltipHtml(def, level, missingIds = []) {
     const ins = def.inputs.length
         ? def.inputs.map(i => `<li>${i.label} ${_portRateStr(i)}</li>`).join('')
         : '<li>—</li>';
-    const outs = def.outputs.map(o => `<li>${o.label} ${_portRateStr(o)}</li>`).join('');
+    const outs = def.outputs.length
+        ? def.outputs.map(o => `<li>${o.label} ${_portRateStr(o)}</li>`).join('')
+        : '<li>—</li>';
     const lvlStr = level
         ? `<div class="tt-title">LEVEL</div><ul><li>L${level}/5 · ≤${LEVEL_MAX_OUT_CONN[level - 1]} out/port</li></ul>`
         : '';
@@ -414,28 +338,37 @@ function _nodeTooltipHtml(def, level, missingIds = []) {
            `<div class="tt-title">OUTPUTS</div><ul>${outs}</ul>`;
 }
 
-function _kp7TooltipHtml(node, def) {
-    const done = node._kp7done;
+// Sidebar tooltip: crafters list their unlocked recipes instead of fixed ports.
+function _sidebarTooltipHtml(type, level, missingIds = []) {
+    const def = _getLeveledDef(type, level, _defaultRecipe(type));
+    if (_isMilestone(type)) return _milestoneTooltipHtml(null, def);
+    if (!_isCrafter(type)) return _nodeTooltipHtml(def, level, missingIds);
+    const missingSet = new Set(missingIds);
+    const place = def.cost.map(c => `<li${missingSet.has(c.id) ? ' class="tt-missing"' : ''}>${c.id} ×${c.qty}</li>`).join('') || '<li>FREE</li>';
+    const mult  = LEVEL_RATE_MULT[level - 1] || 1;
+    const recipes = unlockedRecipesFor(type).map(r => `<li>${_recipeLabel(r)}</li>`).join('') || '<li>—</li>';
+    return `<div class="tt-title">LEVEL</div><ul><li>L${level}/5 · rate ×${mult} · ${BUILDINGS[type].energy * mult} energy/t</li></ul>` +
+           `<div class="tt-title">PLACEMENT COST</div><ul>${place}</ul>` +
+           `<div class="tt-title">RECIPES (pick on node)</div><ul>${recipes}</ul>`;
+}
+
+function _milestoneTooltipHtml(node, def) {
     const rows = def.inputs.map(inp => {
-        const current = Math.floor(node.bufs?.[inp.id]?.total || 0);
+        const current = Math.floor(node?.bufs?.[inp.id]?.total || 0);
         const needed  = inp.rate || 1;
         const pct     = Math.min(100, Math.round((current / needed) * 100));
         const full    = current >= needed;
         return `<li style="${full ? 'color:var(--green)' : ''}">${inp.label}: ${current}/${needed} (${pct}%)</li>`;
     });
-    const header = done
-        ? `<div class="tt-title" style="color:var(--green)">✓ KP-7 ACTIVATED</div>`
-        : `<div class="tt-title">ACCUMULATING</div>`;
-    return header + `<ul>${rows.join('')}</ul>`;
+    return `<div class="tt-title">${node ? 'ACCUMULATING' : 'REQUIRES'}</div><ul>${rows.join('')}</ul>` +
+           `<p class="tt-desc">${def.description}</p>`;
 }
 
 // ── Inventory bar ─────────────────────────────────────────────
 
 const UPGRADE_COST = [
-    ['Screws',      100],
-    ['Iron Plates', 100],
-    ['Coils',       100],
-    ['Wires',       100],
+    ['Iron Plates', 25],
+    ['Screws',      25],
 ];
 
 function _tryUpgradeCapacity(itemKey) {
@@ -453,39 +386,58 @@ function _tryUpgradeCapacity(itemKey) {
     _updateResourceDisplay(itemKey, res.quantity, res.capacity);
 }
 
-const INV_ITEMS = [
-    { key: 'Energy',      icon: '⚡', id: 'Energy',      assignId: 'assign-energy' },
-    { key: 'Iron',        icon: '⬡', id: 'Iron',         assignId: 'assign-iron' },
-    { key: 'Wood',        icon: '⬟', id: 'Wood',         assignId: 'assign-wood' },
-    { key: 'Copper',      icon: '◈', id: 'Copper',       assignId: 'assign-copper',   gatedOn: 'copper' },
-    { key: 'Biofuel',     icon: '🛢', id: 'Biofuel',      assignId: 'assign-biofuel' },
-    { key: 'Iron Plates', icon: '▣', id: 'Iron Plates',  assignId: 'assign-iron-plates' },
-    { key: 'Screws',      icon: '✦', id: 'Screws',       assignId: 'assign-screws' },
-    { key: 'Coils',       icon: '⌀', id: 'Coils',        assignId: 'assign-coils',  gatedOn: 'copper' },
-    { key: 'Wires',       icon: '〜', id: 'Wires',        assignId: 'assign-wires',  gatedOn: 'copper' },
-];
+// Which buildings / recipes can produce a resource (for the inventory tooltip)
+function _producersOf(key) {
+    const out = [];
+    for (const [type, b] of Object.entries(BUILDINGS)) {
+        if (!isBuildingUnlocked(type)) continue;
+        if (b.extracts === key) out.push(b.label);
+        if (key === 'Energy' && b.kind === 'generator') out.push(b.label);
+    }
+    RECIPES.filter(r => isRecipeUnlocked(r) && r.outputs.some(([k]) => k === key))
+           .forEach(r => out.push(`${BUILDINGS[r.building].label}: ${_recipeLabel(r)}`));
+    return out;
+}
+
+function _isResourceKnown(res, discovered) {
+    if (res.key === 'Energy' || discovered[res.key]) return true;
+    if ((_allResources?.dictionnary[res.key]?.quantity || 0) > 0) return true;
+    return RECIPES.some(r => isRecipeUnlocked(r) && r.outputs.some(([k]) => k === res.key));
+}
+
+function _canGatherByHand(res, discovered) {
+    return !!res.manual && (res.key === 'Energy' || !!discovered[res.key]);
+}
 
 function _renderInventoryBar() {
     const bar = document.getElementById('factory-inventory-bar');
     if (!bar) return;
     bar.innerHTML = '';
     const discovered = _getDiscovered ? _getDiscovered() : {};
-    INV_ITEMS.filter(item => !item.gatedOn || discovered[item.gatedOn]).forEach(item => {
+    RESOURCES.filter(res => _isResourceKnown(res, discovered)).forEach(item => {
+        const manual = _canGatherByHand(item, discovered);
         const cell = document.createElement('div');
-        cell.className = 'inv-bar-cell';
-        cell.id = item.assignId;
-        cell.innerHTML = `<span class="inv-bar-icon">${item.icon}</span><span class="inv-bar-name">${item.key}</span><a class="inv-bar-val" id="${item.id}">0/200</a><button class="inv-bar-upgrade">+</button>`;
-        cell.addEventListener('click', () => _assignPlayer?.(item.key));
+        cell.className = `inv-bar-cell${manual ? ' inv-bar-manual' : ''}`;
+        cell.id = `assign-${resSlug(item.key)}`;
+        cell.innerHTML = `<span class="inv-bar-icon">${item.icon}</span><span class="inv-bar-name">${item.key}</span><a class="inv-bar-val" id="${item.key}">0/200</a><button class="inv-bar-upgrade">+</button>`;
+        if (manual) cell.addEventListener('click', () => _assignPlayer?.(item.key));
         cell.addEventListener('mouseenter', (e) => {
             const res      = _allResources?.dictionnary[item.key];
-            const lines    = res?.cost?.length
-                ? res.cost.map(([k, a]) => `<li>${k} ×${a}</li>`).join('')
-                : '<li>FREE</li>';
             const overflow = res ? Math.max(0, Math.round(res.quantity) - res.capacity) : 0;
             const queueHtml = overflow > 0
                 ? `<div class="tt-title" style="color:var(--red)">${overflow} IN QUEUE</div>`
                 : '';
-            _showTooltip(`<div class="tt-title">COST / TICK</div><ul>${lines}</ul>${queueHtml}`, e);
+            const producers = _producersOf(item.key);
+            const handHtml  = manual
+                ? `<div class="tt-title">${item.key === 'Energy' ? 'CRANK BY HAND' : 'GATHER BY HAND'}</div><ul><li>Click to assign the character</li></ul>`
+                : '';
+            const prodHtml  = producers.length
+                ? `<div class="tt-title">PRODUCED BY</div><ul>${producers.map(p => `<li>${p}</li>`).join('')}</ul>`
+                : '';
+            const kindHtml  = item.kind === 'equipment'
+                ? `<p class="tt-desc">Equipment — having one in stock is enough.</p>`
+                : item.kind === 'consumable' ? `<p class="tt-desc">Eaten while exploring.</p>` : '';
+            _showTooltip(`<div class="tt-title">${item.key.toUpperCase()}</div>${kindHtml}${handHtml}${prodHtml}${queueHtml}`, e);
         });
         cell.addEventListener('mousemove', _moveTooltip);
         cell.addEventListener('mouseleave', _hideTooltip);
@@ -584,15 +536,15 @@ class Buffer {
 // Ensure every non-energy port on a node has a Buffer instance in node.bufs.
 // Called on placement and on load (handles both fresh nodes and JSON-restored nodes).
 function _initNodeBufs(node) {
-    const def = _getAnyDef(node.type);
+    const def = _buildDef(node.type, node.recipe) || _getAnyDef(node.type);
     if (!def) return;
     node.bufs = node.bufs || {};
     const allPorts = [...(def.inputs || []), ...(def.outputs || [])].filter(p => p.id !== 'energy');
     for (const port of allPorts) {
         const existing = node.bufs[port.id];
         if (existing instanceof Buffer) continue;
-        // KP-7 input ports need larger capacity to accumulate their required amounts
-        const cap = (node.type === 'kp7_node') ? Math.max(BUF_CAP, port.rate || BUF_CAP) : BUF_CAP;
+        // Milestone input ports hold exactly the amount they need
+        const cap = _isMilestone(node.type) ? (port.rate || BUF_CAP) : BUF_CAP;
         node.bufs[port.id] = (existing && 'q' in existing)
             ? Buffer.fromJSON({ ...existing, cap })   // restore from saved JSON
             : new Buffer(cap);                         // fresh
@@ -662,192 +614,189 @@ export function tickNodeGraph() {
     _doConnectionTransfers();
     const d = _allResources.dictionnary;
 
-    // Energy grid: tally production and consumption across all factories,
-    // then reconcile against inventory once at the end.
-    let gridEnergyProduced  = 0;
-    let gridEnergyConsumed  = 0;
+    // Energy grid: generators run first and fill the pool, then consumers draw
+    // from it. A factory that cannot get its full energy draw does not fire.
+    const energyRes = d['Energy'];
+    const grid = { pool: energyRes ? energyRes.quantity : 0, cap: energyRes ? energyRes.capacity : 0 };
+    const isGen = n => BUILDINGS[n.type]?.kind === 'generator';
+    const ordered = [...nodes.filter(isGen), ...nodes.filter(n => !isGen(n))];
 
-    nodes.forEach(node => {
-        const level = node.level || 1;
-        const def   = _getLeveledDef(node.type, level);
-        node.ticks  = (node.ticks || 0) + 1;
+    ordered.forEach(node => _tickNode(node, d, grid));
 
-        // ── Inventory: bridge between per-port buffers and the global resource pool ──
-        if (node.type === 'inventory') {
-            const inBuf  = node.bufs?.['inv_in'];
-            const outBuf = node.bufs?.['inv_out'];
-            let active   = false;
+    if (energyRes) {
+        energyRes.quantity = Math.floor(Math.max(0, Math.min(energyRes.capacity, grid.pool)));
+        _updateResourceDisplay('Energy', energyRes.quantity, energyRes.capacity);
+    }
 
-            // Drain inv_in → global pool (hold if pool is at capacity)
-            if (inBuf) {
-                for (const { key } of inBuf.peek()) {
-                    if (!d[key]) continue;
-                    const space = d[key].capacity - d[key].quantity;
-                    if (space <= 0) continue;
-                    const taken = inBuf.takeKey(key, Math.min(connTransferRate, space));
-                    if (taken) {
-                        d[key].quantity += taken.amount;
+    // Refresh whatever tooltip is currently open (port buffer, milestone progress, ...)
+    if (_hoveredTooltip) {
+        const tt = document.getElementById('hud-tooltip');
+        if (tt && !tt.classList.contains('hidden')) tt.innerHTML = _hoveredTooltip();
+    }
+}
+
+function _tickNode(node, d, grid) {
+    if (!nodes.includes(node)) return;   // removed earlier this tick
+    const def   = _nodeDef(node);
+    node.ticks  = (node.ticks || 0) + 1;
+
+    // ── Inventory: bridge between per-port buffers and the global resource pool ──
+    if (node.type === 'inventory') {
+        const inBuf  = node.bufs?.['inv_in'];
+        const outBuf = node.bufs?.['inv_out'];
+        let active   = false;
+
+        // Drain inv_in → global pool (hold if pool is at capacity)
+        if (inBuf) {
+            for (const { key } of inBuf.peek()) {
+                if (!d[key]) continue;
+                const space = d[key].capacity - d[key].quantity;
+                if (space <= 0) continue;
+                const taken = inBuf.takeKey(key, Math.min(connTransferRate, space));
+                if (taken) {
+                    d[key].quantity += taken.amount;
+                    _updateResourceDisplay(key, d[key].quantity, d[key].capacity);
+                    active = true;
+                }
+            }
+        }
+
+        // Fill inv_out ← global pool
+        if (outBuf && outBuf.total < outBuf.capacity) {
+            // Determine which resources to pre-stage
+            const needed = new Set();
+            let fillAll  = false;
+            for (const conn of connections.filter(c => c.fromNode === node.id)) {
+                const r = _resKey(conn.resourceId);
+                if (RESOURCE_COLORS[r]) needed.add(r);
+                else fillAll = true;
+            }
+            if (fillAll) for (const k of Object.keys(d)) { if (RESOURCE_COLORS[k] && k !== 'Energy') needed.add(k); }
+            for (const key of needed) {
+                if (outBuf.total >= outBuf.capacity) break;
+                if (!d[key] || d[key].quantity <= 0) continue;
+                const xfer = Math.min(connTransferRate, d[key].quantity, outBuf.capacity - outBuf.total);
+                if (xfer > 0) {
+                    const actual = outBuf.put(key, xfer);
+                    if (actual > 0) {
+                        d[key].quantity -= actual;
                         _updateResourceDisplay(key, d[key].quantity, d[key].capacity);
                         active = true;
                     }
                 }
             }
-
-            // Fill inv_out ← global pool
-            if (outBuf && outBuf.total < outBuf.capacity) {
-                // Determine which resources to pre-stage
-                const needed = new Set();
-                let fillAll  = false;
-                for (const conn of connections.filter(c => c.fromNode === node.id)) {
-                    const r = _resKey(conn.resourceId);
-                    if (RESOURCE_COLORS[r]) needed.add(r);
-                    else fillAll = true;
-                }
-                if (fillAll) for (const k of Object.keys(d)) { if (RESOURCE_COLORS[k]) needed.add(k); }
-                for (const key of needed) {
-                    if (outBuf.total >= outBuf.capacity) break;
-                    if (!d[key] || d[key].quantity <= 0) continue;
-                    const xfer = Math.min(connTransferRate, d[key].quantity, outBuf.capacity - outBuf.total);
-                    if (xfer > 0) {
-                        const actual = outBuf.put(key, xfer);
-                        if (actual > 0) {
-                            d[key].quantity -= actual;
-                            _updateResourceDisplay(key, d[key].quantity, d[key].capacity);
-                            active = true;
-                        }
-                    }
-                }
-            }
-            _setNodeActive(node.id, active);
-            return;
         }
+        _setNodeActive(node.id, active);
+        return;
+    }
 
-        // ── Merger: round-robin over input buffers → output buffer ──
-        if (node.type === 'merger') {
-            const inPorts = ROUTER_DEFS.merger.inputs;   // in_0, in_1, in_2
-            const outBuf  = node.bufs?.['out'];
-            let active    = !!(outBuf && !outBuf.isEmpty());
-            if (outBuf && outBuf.total < outBuf.capacity) {
-                const n = inPorts.length;
-                node._rrIdx = (node._rrIdx || 0) % n;
-                for (let i = 0; i < n; i++) {
-                    const idx   = (node._rrIdx + i) % n;
-                    const inBuf = node.bufs?.[inPorts[idx].id];
-                    if (!inBuf || inBuf.isEmpty()) continue;
-                    const taken  = inBuf.take(connTransferRate);
-                    if (!taken) continue;
-                    const actual = outBuf.put(taken.key, taken.amount);
-                    if (actual < taken.amount) inBuf.put(taken.key, taken.amount - actual);
-                    if (actual > 0) { active = true; node._rrIdx = (idx + 1) % n; break; }
-                }
-            }
-            _setNodeActive(node.id, active);
-            return;
-        }
-
-        // ── Splitter: proportional round-robin from input buffer → per-port output buffers ──
-        if (node.type === 'splitter') {
-            const inBuf = node.bufs?.['in'];
-            const outs  = connections.filter(c => c.fromNode === node.id);
-            if (!inBuf || inBuf.isEmpty() || !outs.length) { _setNodeActive(node.id, false); return; }
-            const n     = outs.length;
+    // ── Merger: round-robin over input buffers → output buffer ──
+    if (node.type === 'merger') {
+        const inPorts = ROUTER_DEFS.merger.inputs;   // in_0, in_1, in_2
+        const outBuf  = node.bufs?.['out'];
+        let active    = !!(outBuf && !outBuf.isEmpty());
+        if (outBuf && outBuf.total < outBuf.capacity) {
+            const n = inPorts.length;
             node._rrIdx = (node._rrIdx || 0) % n;
-            const avail = inBuf.total;
-            const total = Math.min(avail, connTransferRate * n);
-            const base  = Math.floor(total / n);
-            const rem   = total % n;
-            let active  = false;
             for (let i = 0; i < n; i++) {
-                const idx    = (node._rrIdx + i) % n;
-                const outBuf = node.bufs?.[outs[idx].fromPort];
-                if (!outBuf || outBuf.total >= outBuf.capacity) continue;
-                const give  = Math.min(base + (i < rem ? 1 : 0), outBuf.capacity - outBuf.total);
-                if (give <= 0) continue;
-                const taken  = inBuf.take(give);
+                const idx   = (node._rrIdx + i) % n;
+                const inBuf = node.bufs?.[inPorts[idx].id];
+                if (!inBuf || inBuf.isEmpty()) continue;
+                const taken  = inBuf.take(connTransferRate);
                 if (!taken) continue;
                 const actual = outBuf.put(taken.key, taken.amount);
                 if (actual < taken.amount) inBuf.put(taken.key, taken.amount - actual);
-                if (actual > 0) active = true;
+                if (actual > 0) { active = true; node._rrIdx = (idx + 1) % n; break; }
             }
-            node._rrIdx = (node._rrIdx + rem) % n;
-            _setNodeActive(node.id, active);
-            return;
         }
+        _setNodeActive(node.id, active);
+        return;
+    }
 
-        // ── KP-7: one-shot accumulator ──
-        if (node.type === 'kp7_node') {
-            if (node._kp7done) { _setNodeActive(node.id, false); return; }
-            const ready = def.inputs.every(inp =>
-                node.bufs?.[inp.id]?.has(_resKey(inp.id), inp.rate || 1) ?? false
-            );
-            if (ready) {
-                def.inputs.forEach(inp => { node.bufs?.[inp.id]?.flush(); });
-                node._kp7done = true;
-                _activateKp7?.();
-                _renderSidebar();
-                _setNodeActive(node.id, false);
-            } else {
-                _setNodeActive(node.id, def.inputs.some(inp => !(node.bufs?.[inp.id]?.isEmpty() ?? true)));
-            }
-            return;
+    // ── Splitter: proportional round-robin from input buffer → per-port output buffers ──
+    if (node.type === 'splitter') {
+        const inBuf = node.bufs?.['in'];
+        const outs  = connections.filter(c => c.fromNode === node.id);
+        if (!inBuf || inBuf.isEmpty() || !outs.length) { _setNodeActive(node.id, false); return; }
+        const n     = outs.length;
+        node._rrIdx = (node._rrIdx || 0) % n;
+        const avail = inBuf.total;
+        const total = Math.min(avail, connTransferRate * n);
+        const base  = Math.floor(total / n);
+        const rem   = total % n;
+        let active  = false;
+        for (let i = 0; i < n; i++) {
+            const idx    = (node._rrIdx + i) % n;
+            const outBuf = node.bufs?.[outs[idx].fromPort];
+            if (!outBuf || outBuf.total >= outBuf.capacity) continue;
+            const give  = Math.min(base + (i < rem ? 1 : 0), outBuf.capacity - outBuf.total);
+            if (give <= 0) continue;
+            const taken  = inBuf.take(give);
+            if (!taken) continue;
+            const actual = outBuf.put(taken.key, taken.amount);
+            if (actual < taken.amount) inBuf.put(taken.key, taken.amount - actual);
+            if (actual > 0) active = true;
         }
+        node._rrIdx = (node._rrIdx + rem) % n;
+        _setNodeActive(node.id, active);
+        return;
+    }
 
-        // ── Iron miner: self-produces into its output buffer ──
-        if (node.type === 'iron_miner') {
-            const buf  = node.bufs?.['iron'];
-            const rate = def.outputs[0]?.rate || 1;
-            if (buf && buf.total < buf.capacity) { buf.put('Iron', rate); _setNodeActive(node.id, true); }
-            else                                  { _setNodeActive(node.id, false); }
-            return;
-        }
-
-        // ── Generic factory: reads input port buffers, writes output port buffers ──
-        const allConnected = def.inputs.every(inp =>
-            inp.id === 'energy' ||
-            connections.some(c => c.toNode === node.id && c.toPort === inp.id)
+    // ── Milestone: one-shot accumulator ──
+    if (_isMilestone(node.type)) {
+        const ready = def.inputs.every(inp =>
+            node.bufs?.[inp.id]?.has(_resKey(inp.id), inp.rate || 1) ?? false
         );
-        if (!allConnected) { _setNodeActive(node.id, false); return; }
-
-        const energyInp  = def.inputs.find(i => i.id === 'energy');
-        const energyRate = energyInp ? (energyInp.rate || 1) : 0;
-
-        const canFire =
-            def.inputs.every(inp =>
-                inp.id === 'energy' ||
-                (node.bufs?.[inp.id]?.has(_resKey(inp.id), inp.rate || 1) ?? false)
-            ) &&
-            def.outputs.every(out =>
-                out.id === 'energy' ||
-                (node.bufs?.[out.id]?.total ?? BUF_CAP) < BUF_CAP
-            );
-
-        if (canFire) {
-            if (energyRate) gridEnergyConsumed += energyRate;
-            def.inputs.forEach(inp => {
-                if (inp.id === 'energy') return;
-                node.bufs[inp.id].takeKey(_resKey(inp.id), inp.rate || 1);
-            });
-            def.outputs.forEach(out => {
-                if (out.id === 'energy') gridEnergyProduced += out.rate || 1;
-                else node.bufs[out.id].put(_resKey(out.id), out.rate || 1);
-            });
+        if (ready) {
+            def.inputs.forEach(inp => { node.bufs?.[inp.id]?.flush(); });
+            _deleteNode(node.id);
+            _hideTooltip();
+            completeMilestone(node.type);
+            _renderSidebar();
+        } else {
+            _setNodeActive(node.id, def.inputs.some(inp => !(node.bufs?.[inp.id]?.isEmpty() ?? true)), 'waiting for parts');
         }
-        _setNodeActive(node.id, canFire);
-    });
-
-    // Reconcile energy grid with inventory
-    const energyRes = d['Energy'];
-    if (energyRes) {
-        const net = gridEnergyProduced - gridEnergyConsumed;
-        energyRes.quantity = Math.floor(Math.max(0, Math.min(energyRes.capacity, energyRes.quantity + net)));
-        _updateResourceDisplay('Energy', energyRes.quantity, energyRes.capacity);
+        return;
     }
 
-    // Refresh whatever tooltip is currently open (port buffer, KP-7 progress, ...)
-    if (_hoveredTooltip) {
-        const tt = document.getElementById('hud-tooltip');
-        if (tt && !tt.classList.contains('hidden')) tt.innerHTML = _hoveredTooltip();
+    // ── Generic factory: reads input port buffers, writes output port buffers ──
+    if (_isCrafter(node.type) && !node.recipe) { _setNodeActive(node.id, false, 'no recipe selected'); return; }
+
+    const allConnected = def.inputs.every(inp =>
+        inp.id === 'energy' ||
+        connections.some(c => c.toNode === node.id && c.toPort === inp.id)
+    );
+    if (!allConnected) { _setNodeActive(node.id, false, 'input not connected'); return; }
+
+    const energyInp  = def.inputs.find(i => i.id === 'energy');
+    const energyRate = energyInp ? (energyInp.rate || 1) : 0;
+    const energyOut  = def.outputs.find(o => o.id === 'energy');
+
+    const hasInputs = def.inputs.every(inp =>
+        inp.id === 'energy' ||
+        (node.bufs?.[inp.id]?.has(_resKey(inp.id), inp.rate || 1) ?? false)
+    );
+    const hasRoom = def.outputs.every(out =>
+        out.id === 'energy' ||
+        (node.bufs?.[out.id]?.total ?? BUF_CAP) < BUF_CAP
+    );
+    const hasPower = energyRate === 0 || grid.pool >= energyRate;
+    const gridFull = !!energyOut && grid.pool >= grid.cap;   // don't burn fuel into a full grid
+
+    const canFire = hasInputs && hasRoom && hasPower && !gridFull;
+    if (canFire) {
+        grid.pool -= energyRate;
+        def.inputs.forEach(inp => {
+            if (inp.id === 'energy') return;
+            node.bufs[inp.id].takeKey(_resKey(inp.id), inp.rate || 1);
+        });
+        def.outputs.forEach(out => {
+            if (out.id === 'energy') grid.pool += out.rate || 1;
+            else node.bufs[out.id].put(_resKey(out.id), out.rate || 1);
+        });
     }
+    const why = !hasInputs ? 'waiting for inputs' : !hasRoom ? 'output full' : !hasPower ? 'NO POWER' : gridFull ? 'grid full' : '';
+    _setNodeActive(node.id, canFire, why);
 }
 
 // Flush a port's Buffer back to the global pool.
@@ -872,9 +821,7 @@ function _portBufHtml(node, portDef) {
 }
 
 function _resKey(portId) {
-    return { wood:'Wood', energy:'Energy', iron:'Iron', iron_plates:'Iron Plates',
-             copper:'Copper', wires:'Wires', coils:'Coils', screws:'Screws',
-             biofuel:'Biofuel' }[portId] || portId;
+    return RES_BY_SLUG[portId] || portId;
 }
 
 function _updateResourceDisplay(key, value, capacity) {
@@ -894,14 +841,23 @@ function _updateResourceDisplay(key, value, capacity) {
 // ── Sidebar ───────────────────────────────────────────────────
 
 const SIDEBAR_SECTIONS = [
-    { id: 'raw',         label: 'RAW RESOURCES' },
-    { id: 'energy',      label: 'ENERGY'        },
-    { id: 'manufacture', label: 'MANUFACTURE'   },
-    { id: 'special',     label: 'SPECIAL'       },
+    { id: 'milestone',   label: 'MILESTONES'    },
+    { id: 'raw',         label: 'EXTRACTION'    },
+    { id: 'energy',      label: 'POWER'         },
+    { id: 'production',  label: 'PRODUCTION'    },
+    { id: 'special',     label: 'LOGISTICS'     },
 ];
 
 // Tracks which sections are collapsed
-const _sectionCollapsed = { raw: false, energy: false, manufacture: false, special: false };
+const _sectionCollapsed = { milestone: false, raw: false, energy: false, production: false, special: false };
+
+// Should this building type show up in the sidebar right now?
+function _isSidebarVisible(type, def, discovered) {
+    if (!isBuildingUnlocked(type)) return false;
+    if (def.gatedOn && !discovered[def.gatedOn]) return false;
+    if (_isMilestone(type)) return !hasMilestone(type) && !nodes.some(n => n.type === type);
+    return true;
+}
 
 function _makeRoutingBar() {
     const bar = document.createElement('div');
@@ -970,10 +926,9 @@ function _renderSidebar() {
         // Items belonging to this section (hide gated types until discovered)
         const discovered = _getDiscovered ? _getDiscovered() : {};
         const types = Object.entries(NODE_DEFS).filter(([type, def]) =>
-            def.section === sectionId &&
-            (!def.gatedOn || discovered[def.gatedOn]) &&
-            !(type === 'kp7_node' && _isKp7Owned?.())
+            def.section === sectionId && _isSidebarVisible(type, def, discovered)
         );
+        if (sectionId === 'milestone' && types.length === 0) return;
 
         if (types.length === 0) {
             const empty = document.createElement('div');
@@ -991,7 +946,7 @@ function _renderSidebar() {
 
             item.addEventListener('mouseenter', (e) => {
                 const lvl = _sidebarLevel[type] || 1;
-                _showTooltip(_nodeTooltipHtml(_getLeveledDef(type, lvl), lvl), e);
+                _showTooltip(_sidebarTooltipHtml(type, lvl), e);
             });
             item.addEventListener('mousemove', _moveTooltip);
             item.addEventListener('mouseleave', _hideTooltip);
@@ -1005,7 +960,8 @@ function _renderSidebar() {
 function _renderSidebarItem(container, type) {
     const def        = NODE_DEFS[type];
     const level      = _sidebarLevel[type] || 1;
-    const depositKey = RAW_DEPOSIT_KEYS[type];
+    const depositKey = BUILDINGS[type]?.extracts;
+    const leveled    = _isLeveled(type);
     let depositBadge = '';
     let noDeposit    = false;
     if (depositKey !== undefined) {
@@ -1021,35 +977,35 @@ function _renderSidebarItem(container, type) {
             <span class="fsb-desc">${def.description}</span>
         </div>
         <div class="fsb-controls">
-            <div class="fsb-level-ctrl">
+            ${leveled ? `<div class="fsb-level-ctrl">
                 <button class="fsb-lvl-btn fsb-lvl-dn" ${level <= 1 ? 'disabled' : ''}>◀</button>
                 <span class="fsb-lvl-badge">L${level}</span>
                 <button class="fsb-lvl-btn fsb-lvl-up" ${level >= 5 ? 'disabled' : ''}>▶</button>
-            </div>
+            </div>` : ''}
             <button class="fsb-place-btn" ${noDeposit ? 'disabled' : ''}>PLACE</button>
         </div>`;
 
-    container.querySelector('.fsb-lvl-dn').addEventListener('click', e => {
+    container.querySelector('.fsb-lvl-dn')?.addEventListener('click', e => {
         e.stopPropagation();
         if (_sidebarLevel[type] > 1) {
             _sidebarLevel[type]--;
             _renderSidebarItem(container, type);
             const lvl = _sidebarLevel[type];
-            _showTooltip(_nodeTooltipHtml(_getLeveledDef(type, lvl), lvl), e);
+            _showTooltip(_sidebarTooltipHtml(type, lvl), e);
         }
     });
-    container.querySelector('.fsb-lvl-up').addEventListener('click', e => {
+    container.querySelector('.fsb-lvl-up')?.addEventListener('click', e => {
         e.stopPropagation();
         if (_sidebarLevel[type] < 5) {
             _sidebarLevel[type]++;
             _renderSidebarItem(container, type);
             const lvl = _sidebarLevel[type];
-            _showTooltip(_nodeTooltipHtml(_getLeveledDef(type, lvl), lvl), e);
+            _showTooltip(_sidebarTooltipHtml(type, lvl), e);
         }
     });
     container.querySelector('.fsb-place-btn').addEventListener('click', (e) => {
         const lvl  = _sidebarLevel[type];
-        const ldef = _getLeveledDef(type, lvl);
+        const ldef = _getLeveledDef(type, lvl, _defaultRecipe(type));
         const missing = ldef.cost
             .filter(c => {
                 const res    = _allResources?.dictionnary[c.id];
@@ -1058,12 +1014,12 @@ function _renderSidebarItem(container, type) {
             })
             .map(c => c.id);
         if (missing.length > 0) {
-            _showTooltip(_nodeTooltipHtml(ldef, lvl, missing), e);
+            _showTooltip(_sidebarTooltipHtml(type, lvl, missing), e);
             clearTimeout(_placeFlashTimer);
             _placeFlashTimer = setTimeout(_hideTooltip, 1500);
             return;
         }
-        _startGhostPlacement(type, lvl);
+        _startGhostPlacement(type, lvl, _defaultRecipe(type));
     });
 }
 
@@ -1224,21 +1180,24 @@ export function init_canvas_cancel() {
 // worldX/worldY: optional drop point in world space (used by ghost placement).
 // Defaults to the viewport center. Returns true on success, false if the
 // node could not be placed (missing deposit or insufficient resources).
-function _placeNode(type, level = 1, worldX = null, worldY = null) {
-    const ldef = _getLeveledDef(type, level);
+function _placeNode(type, level = 1, worldX = null, worldY = null, recipe = null) {
+    if (_isCrafter(type) && !recipe) recipe = _defaultRecipe(type);
+    const ldef = _getLeveledDef(type, level, recipe);
+
+    // Milestones are unique
+    if (_isMilestone(type) && (hasMilestone(type) || nodes.some(n => n.type === type))) return false;
+
+    for (const c of ldef.cost) {
+        const res = _allResources && _allResources.dictionnary[c.id];
+        if (!res || Math.min(res.quantity, res.capacity) < c.qty) return false;
+    }
 
     // Check / consume deposit for raw resource nodes
-    const depositKey = RAW_DEPOSIT_KEYS[type];
+    const depositKey = BUILDINGS[type]?.extracts;
     if (depositKey !== undefined) {
         const dep = _getDeposits();
         if ((dep[depositKey] || 0) <= 0) return false;  // no deposits left
         _consumeDeposit(depositKey);
-        _renderSidebar();
-    }
-
-    for (const c of ldef.cost) {
-        const res = _allResources && _allResources.dictionnary[c.id];
-        if (res && Math.min(res.quantity, res.capacity) < c.qty) return false;
     }
     for (const c of ldef.cost) {
         const res = _allResources && _allResources.dictionnary[c.id];
@@ -1254,8 +1213,10 @@ function _placeNode(type, level = 1, worldX = null, worldY = null) {
     const cy     = worldY != null ? worldY : (rect.height / 2 - vpY) / vpZoom;
 
     const node = { id: nextId++, type, level, x: cx, y: cy, active: false };
+    if (recipe) node.recipe = recipe;
     nodes.push(node);
     _renderNode(node);
+    _renderSidebar();
     return true;
 }
 
@@ -1273,23 +1234,24 @@ function _createGhostNode(type, level) {
         <div class="fn-header">
             <span class="fn-icon">${def.icon}</span>
             <span class="fn-label">${def.label}</span>
-            ${ROUTER_DEFS[type] ? '' : `<span class="fn-level-badge">L${level}</span>`}
+            ${_isLeveled(type) ? `<span class="fn-level-badge">L${level}</span>` : ''}
         </div>`;
     document.body.appendChild(ghost);
     return ghost;
 }
 
-function _startGhostPlacement(type, level) {
+function _startGhostPlacement(type, level, recipe = null) {
     _cancelPlacement();
     _cancelPending();
     const ghost = _createGhostNode(type, level);
     if (!ghost) return;
-    _pendingPlacement = { type, level, ghost };
+    _pendingPlacement = { type, level, recipe, ghost };
     document.body.classList.add('is-placing-copy');
 }
 
 function _startNodeCopy(node) {
-    _startGhostPlacement(node.type, node.level || 1);
+    if (_isMilestone(node.type)) return;
+    _startGhostPlacement(node.type, node.level || 1, node.recipe || null);
 }
 
 function _cancelPlacement() {
@@ -1341,7 +1303,7 @@ function _initGhostPlacement() {
         const worldX = (e.clientX - rect.left - vpX) / vpZoom;
         const worldY = (e.clientY - rect.top  - vpY) / vpZoom;
         const clipConn = _findConnectionAt(worldX, worldY);
-        if (_placeNode(_pendingPlacement.type, _pendingPlacement.level, worldX, worldY)) {
+        if (_placeNode(_pendingPlacement.type, _pendingPlacement.level, worldX, worldY, _pendingPlacement.recipe)) {
             if (clipConn) _clipConnectionThroughNode(clipConn, nodes[nodes.length - 1], worldX, worldY);
             _cancelPlacement();
         }
@@ -1410,7 +1372,7 @@ function _findConnectionAt(x, y, threshold = 22, excludeNodeId = null) {
 
 function _clipConnectionThroughNode(conn, node, worldX, worldY) {
     const resource = _getConnResource(conn);
-    const def      = _getLeveledDef(node.type, node.level || 1);
+    const def      = _nodeDef(node);
     const inPort   = _firstCompatiblePort(def.inputs,  resource);
     if (!inPort) return;
     const outPort  = _firstCompatiblePort(def.outputs, resource); // may be null (terminal node)
@@ -1477,10 +1439,11 @@ function _drawPreviewPath(id, svg, p1, p2, color) {
 function _updatePreviewClip(conn, worldX, worldY, node = null) {
     const type    = node ? node.type        : _pendingPlacement?.type;
     const level   = node ? (node.level || 1): (_pendingPlacement?.level || 1);
+    const recipe  = node ? node.recipe      : _pendingPlacement?.recipe;
     if (!type) { _clearPreviewClip(); return; }
 
     const resource = _getConnResource(conn);
-    const def      = _getLeveledDef(type, level);
+    const def      = _getLeveledDef(type, level, recipe);
     const inPort   = _firstCompatiblePort(def.inputs, resource);
     if (!inPort) { _clearPreviewClip(); return; }
     const outPort  = _firstCompatiblePort(def.outputs, resource);
@@ -1520,7 +1483,7 @@ function _clearPreviewClip() {
 // Called by KP-7 robot: upgrades a random non-max-level node for free.
 // Returns a description string on success, null if nothing to upgrade.
 export function upgradeRandomNode() {
-    const upgradeable = nodes.filter(n => !ROUTER_DEFS[n.type] && (n.level || 1) < 5);
+    const upgradeable = nodes.filter(n => _isLeveled(n.type) && (n.level || 1) < 5);
     if (upgradeable.length === 0) return null;
     const node  = upgradeable[Math.floor(Math.random() * upgradeable.length)];
     const label = _getAnyDef(node.type)?.label || node.type;
@@ -1563,8 +1526,8 @@ function _renderNode(node) {
     const world   = document.getElementById('factory-world');
     const level   = node.level || 1;
     const baseDef  = _getAnyDef(node.type);
-    const def      = _getLeveledDef(node.type, level);
-    const isRouter = !!ROUTER_DEFS[node.type];
+    const def      = _nodeDef(node);
+    const leveled  = _isLeveled(node.type);
 
     const el = document.createElement('div');
     el.className = 'factory-node';
@@ -1578,9 +1541,21 @@ function _renderNode(node) {
     header.innerHTML = `
         <span class="fn-icon">${baseDef.icon}</span>
         <span class="fn-label">${baseDef.label}</span>
-        ${isRouter ? '' : `<span class="fn-level-badge">L${level}</span>`}
+        ${leveled ? `<span class="fn-level-badge">L${level}</span>` : ''}
         <button class="fn-delete">✕</button>`;
     el.appendChild(header);
+    if (_isMilestone(node.type)) el.classList.add('factory-node-milestone');
+
+    // Recipe selector (crafters only)
+    if (_isCrafter(node.type)) {
+        const sel = document.createElement('select');
+        sel.className = 'fn-recipe-select';
+        sel.dataset.nodeId = node.id;
+        _fillRecipeOptions(sel, node);
+        sel.addEventListener('mousedown', e => e.stopPropagation());
+        sel.addEventListener('change', () => _setNodeRecipe(node, sel.value));
+        el.appendChild(sel);
+    }
 
     // Ports
     const ports = document.createElement('div');
@@ -1603,8 +1578,8 @@ function _renderNode(node) {
 
     el.appendChild(ports);
 
-    // Footer with upgrade button (only for non-router nodes below max level)
-    if (!isRouter && level < 5) {
+    // Footer with upgrade button (only for leveled nodes below max level)
+    if (leveled && level < 5) {
         const footer = document.createElement('div');
         footer.className = 'fn-footer';
 
@@ -1644,9 +1619,9 @@ function _renderNode(node) {
         e.stopPropagation();
         _deleteNode(node.id);
     });
-    const renderHeaderTooltip = () => node.type === 'kp7_node'
-        ? _kp7TooltipHtml(node, def)
-        : _nodeTooltipHtml(def, level);
+    const renderHeaderTooltip = () => _isMilestone(node.type)
+        ? _milestoneTooltipHtml(node, def)
+        : _nodeTooltipHtml(def, leveled ? level : null);
     header.addEventListener('mouseenter', (e) => {
         _setHoveredTooltip(renderHeaderTooltip);
         _showTooltip(renderHeaderTooltip(), e);
@@ -1654,6 +1629,38 @@ function _renderNode(node) {
     header.addEventListener('mousemove', _moveTooltip);
     header.addEventListener('mouseleave', _hideTooltip);
     _makeDraggable(el, node);
+}
+
+// ── Recipes on crafter nodes ──────────────────────────────────
+
+function _fillRecipeOptions(sel, node) {
+    const recipes = unlockedRecipesFor(node.type);
+    sel.innerHTML = recipes.map(r =>
+        `<option value="${r.id}"${r.id === node.recipe ? ' selected' : ''}>${_recipeLabel(r)}</option>`
+    ).join('');
+    if (!node.recipe) sel.insertAdjacentHTML('afterbegin', '<option value="" selected>— select recipe —</option>');
+}
+
+function _refreshRecipeSelectors() {
+    nodes.filter(n => _isCrafter(n.type)).forEach(n => {
+        const sel = document.querySelector(`.fn-recipe-select[data-node-id="${n.id}"]`);
+        if (sel && document.activeElement !== sel) _fillRecipeOptions(sel, n);
+    });
+}
+
+// Switching recipe changes the node's ports: buffers go back to the base
+// stockpile and every pipe attached to the node is removed.
+function _setNodeRecipe(node, recipeId) {
+    if (!RECIPE_BY_ID[recipeId] || node.recipe === recipeId) return;
+    const oldDef = _nodeDef(node);
+    [...oldDef.inputs, ...oldDef.outputs].filter(p => p.id !== 'energy').forEach(p => _flushPortBuf(node, p));
+    connections.filter(c => c.fromNode === node.id || c.toNode === node.id)
+               .forEach(c => _deleteConnection(c.id, true));
+    node.recipe = recipeId;
+    node.bufs   = {};
+    document.getElementById(`node-${node.id}`)?.remove();
+    _renderNode(node);
+    _redrawAllConnections();
 }
 
 function _makePort(node, side, portDef) {
@@ -1855,7 +1862,13 @@ function _removeTempLine() {
 
 function _deleteNode(nodeId) {
     const node = nodes.find(n => n.id === nodeId);
-    const depositKey = node ? RAW_DEPOSIT_KEYS[node.type] : undefined;
+    const depositKey = node ? BUILDINGS[node.type]?.extracts : undefined;
+
+    // Return buffered resources to the base stockpile
+    if (node) {
+        const def = _nodeDef(node);
+        [...(def.inputs || []), ...(def.outputs || [])].filter(p => p.id !== 'energy').forEach(p => _flushPortBuf(node, p));
+    }
 
     connections.filter(c => c.fromNode === nodeId || c.toNode === nodeId)
                .forEach(c => _deleteConnection(c.id, true));
@@ -1864,10 +1877,8 @@ function _deleteNode(nodeId) {
     if (el) el.remove();
     _redrawAllConnections();
 
-    if (depositKey !== undefined) {
-        _refundDeposit(depositKey);
-        _renderSidebar();
-    }
+    if (depositKey !== undefined) _refundDeposit(depositKey);
+    _renderSidebar();
 }
 
 function _deleteConnection(connId, skipRedraw = false) {
@@ -1879,11 +1890,11 @@ function _deleteConnection(connId, skipRedraw = false) {
 
 // ── Node active state ─────────────────────────────────────────
 
-function _setNodeActive(nodeId, active) {
+function _setNodeActive(nodeId, active, reason = '') {
     const dot = document.getElementById(`node-status-${nodeId}`);
     if (!dot) return;
-    dot.className = `fn-status ${active ? 'fn-status-active' : 'fn-status-inactive'}`;
-    dot.title = active ? 'running' : 'inactive / missing inputs';
+    dot.className = `fn-status ${active ? 'fn-status-active' : 'fn-status-inactive'}${reason === 'NO POWER' ? ' fn-status-nopower' : ''}`;
+    dot.title = active ? 'running' : (reason || 'inactive / missing inputs');
 }
 
 // ── Drag nodes ────────────────────────────────────────────────
@@ -1893,7 +1904,7 @@ function _makeDraggable(el, node) {
 
     el.addEventListener('mousedown', (e) => {
         if (spaceHeld || isPanning) return;
-        if (e.target.closest('.fn-port, .fn-delete, .fn-upgrade-btn')) return;
+        if (e.target.closest('.fn-port, .fn-delete, .fn-upgrade-btn, .fn-recipe-select')) return;
         dragging = true;
         startX = e.clientX; startY = e.clientY;
         origX = node.x;     origY = node.y;
@@ -1974,10 +1985,13 @@ export function load_factories(data) {
     if (svg) svg.innerHTML = '';
 
     _applyTransform();
-    data.nodes.forEach(n => {
+    (data.nodes || []).filter(n => _getAnyDef(n.type)).forEach(n => {
         nodes.push(n);
         _renderNode(n);  // calls _initNodeBufs which migrates old _inputBuf/_outputBuf
     });
-    data.connections.forEach(c => { connections.push(c); _drawConnection(c); });
+    const ids = new Set(nodes.map(n => n.id));
+    (data.connections || []).filter(c => ids.has(c.fromNode) && ids.has(c.toNode))
+        .forEach(c => { connections.push(c); _drawConnection(c); });
     _updateRouterColors();
+    _renderSidebar();
 }

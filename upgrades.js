@@ -2,6 +2,12 @@
 //  UPGRADES  — buyable module chips rendered below inventory bar
 // ============================================================
 
+import { RESOURCES } from './gamedata.js';
+import { hasMilestone } from './progression.js';
+import { getDiscovered } from './exploration.js';
+
+export const DEFAULT_CONN_RATE = 5;
+
 let _allResources        = null;
 let _upgradeRandomNode   = null;
 let _pushMessage         = null;
@@ -15,37 +21,19 @@ export const UPGRADE_DEFS = {
         label: 'CONDUIT',
         icon:  '⇌',
         levels: [
-            { cost: [['Iron Plates', 800], ['Screws', 1000]],                                              rate: 2 },
-            { cost: [['Iron Plates', 40], ['Screws', 25], ['Coils', 10]],                               rate: 2 },
-            { cost: [['Iron Plates', 80], ['Screws', 50], ['Coils', 25], ['Wires', 15]],                rate: 3 },
-            { cost: [['Iron Plates', 150], ['Screws', 100], ['Coils', 60], ['Wires', 40]],              rate: 5 },
-            { cost: [['Iron Plates', 300], ['Screws', 200], ['Coils', 120], ['Wires', 80]],             rate: 10 },
+            { cost: [['Iron Plates', 20], ['Screws', 20]],                                rate: 8 },
+            { cost: [['Iron Plates', 40], ['Screws', 40], ['Copper Spool', 20]],          rate: 12 },
+            { cost: [['Iron Plates', 80], ['Screws', 60], ['Steel', 30]],                 rate: 20 },
+            { cost: [['Steel', 80], ['Copper Spool', 80], ['Glass', 30]],                 rate: 30 },
+            { cost: [['Steel', 150], ['Copper Spool', 150], ['Solder', 60]],              rate: 50 },
         ],
         description: 'Increases pipe bandwidth. Higher levels allow more resources to flow per connection per tick.',
     },
 };
 
-// ── Phase definitions ─────────────────────────────────────────
-
-const PHASES = [
-    {
-        label:     'PHASE 0',
-        objective: 'Purchase KP-7',
-        entryMsg:  'Colony uplink established. First directive: procure a KP-7 maintenance unit to stabilise operations.',
-        complete:  () => _owned.kp7 === true,
-    },
-    {
-        label:     'PHASE 1',
-        objective: 'Upgrade CONDUIT to L2',
-        entryMsg:  'KP-7 integration confirmed. The pipeline is a bottleneck — upgrade CONDUIT to level 2.',
-        complete:  () => (_owned.conduit || 0) >= 2,
-    },
-];
-
 // ── Owned state ───────────────────────────────────────────────
 
-const _owned = { kp7: false, conduit: 0 };  // conduit = current level (0 = not purchased)
-let _currentPhase = 0;
+const _owned = { conduit: 0 };  // conduit = current level (0 = not purchased)
 
 // ── Init ─────────────────────────────────────────────────────
 
@@ -156,44 +144,6 @@ function _renderLeveledChip(bar, upg) {
     bar.appendChild(chip);
 }
 
-// ── Phase overlay ─────────────────────────────────────────────
-
-function _updatePhaseOverlay() {
-    const el = document.getElementById('phase-overlay');
-    if (!el) return;
-    const phase = PHASES[_currentPhase];
-    if (!phase) {
-        el.innerHTML = `<div class="po-label">ALL PHASES COMPLETE</div>`;
-    } else {
-        el.innerHTML =
-            `<div class="po-label">${phase.label}</div>` +
-            `<div class="po-obj">▸ ${phase.objective}</div>`;
-    }
-}
-
-export function init_phase_overlay() {
-    const canvas = document.getElementById('factory-canvas');
-    if (!canvas || document.getElementById('phase-overlay')) return;
-    const overlay = document.createElement('div');
-    overlay.id = 'phase-overlay';
-    canvas.appendChild(overlay);
-    _updatePhaseOverlay();
-}
-
-export function fire_phase_entry(phaseId) {
-    const phase = PHASES[phaseId];
-    if (phase?.entryMsg) _pushMessage?.(phase.entryMsg, 'story', 'kelpy');
-}
-
-function _checkPhaseAdvance() {
-    const phase = PHASES[_currentPhase];
-    if (!phase || !phase.complete()) return;
-    _currentPhase++;
-    const next = PHASES[_currentPhase];
-    if (next) _pushMessage?.(next.entryMsg, 'story', 'kelpy');
-    _updatePhaseOverlay();
-}
-
 // ── Purchase ──────────────────────────────────────────────────
 
 function _buyUpgrade(id) {
@@ -224,7 +174,6 @@ function _buyUpgrade(id) {
             `⇌ CONDUIT L${_owned[id]} installed — ${levelDef.rate}/tick per pipe.${maxed ? ' MAX BANDWIDTH.' : ''}`,
             'milestone'
         );
-        _checkPhaseAdvance();
         return;
     }
 
@@ -243,25 +192,13 @@ function _buyUpgrade(id) {
     }
     _owned[id] = true;
     _renderUpgradesBar();
-    _pushMessage?.(`🤖 KP-7 online. Robot reporting for duty.`, 'milestone');
-    _checkPhaseAdvance();
+    _pushMessage?.(`${upg.icon} ${upg.label} installed.`, 'milestone');
 }
-
-// ── KP-7 factory activation (called by factory node on canvas) ──
-
-export function activateKp7() {
-    if (_owned.kp7) return;
-    _owned.kp7 = true;
-    _pushMessage?.(`🤖 KP-7 online. Robot reporting for duty.`, 'milestone');
-    _checkPhaseAdvance();
-}
-
-export function isKp7Owned() { return !!_owned.kp7; }
 
 // ── Task completion hook ──────────────────────────────────────
 
 export function onTaskComplete() {
-    if (!_owned.kp7 || !_allResources) return;
+    if (!hasMilestone('robot_helper') || !_allResources) return;
     if (Math.random() >= 0.1) return;           // 10% chance
 
     const roll = Math.random();
@@ -276,8 +213,10 @@ export function onTaskComplete() {
         }
 
     } else if (roll < 0.67) {
-        // Deposit a random resource
-        const keys = Object.keys(_allResources.dictionnary);
+        // Deposit a random raw resource that has been discovered
+        const disc = getDiscovered();
+        const keys = RESOURCES.filter(r => r.kind === 'raw' && disc[r.key]).map(r => r.key);
+        if (keys.length === 0) return;
         const key  = keys[Math.floor(Math.random() * keys.length)];
         const res  = _allResources.dictionnary[key];
         const drop = Math.floor(Math.random() * 41) + 10;    // 10–50
@@ -304,29 +243,24 @@ export function onTaskComplete() {
 // ── Save / Load ───────────────────────────────────────────────
 
 export function save_upgrades() {
-    return { owned: { ..._owned }, currentPhase: _currentPhase };
+    return { owned: { ..._owned } };
 }
 
 export function reset_upgrades() {
-    _owned.kp7     = false;
     _owned.conduit = 0;
-    _currentPhase  = 0;
-    _setConnTransferRate?.(1);
+    _setConnTransferRate?.(DEFAULT_CONN_RATE);
     _renderUpgradesBar();
-    _updatePhaseOverlay();
 }
 
 export function load_upgrades(data) {
     if (data?.owned) Object.assign(_owned, data.owned);
-    if (typeof data?.currentPhase === 'number') _currentPhase = data.currentPhase;
     // Restore conduit transfer rate after load
     const conduitLevel = _owned.conduit || 0;
     if (conduitLevel > 0) {
-        const rate = UPGRADE_DEFS.conduit.levels[conduitLevel - 1]?.rate || 1;
+        const rate = UPGRADE_DEFS.conduit.levels[conduitLevel - 1]?.rate || DEFAULT_CONN_RATE;
         _setConnTransferRate?.(rate);
     }
     _renderUpgradesBar();
-    _updatePhaseOverlay();
 }
 
 // ── Internal helpers ──────────────────────────────────────────
