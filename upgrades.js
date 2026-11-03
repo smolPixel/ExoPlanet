@@ -6,7 +6,7 @@ import { RESOURCES } from './gamedata.js';
 import { hasMilestone } from './progression.js';
 import { getDiscovered } from './exploration.js';
 
-export const DEFAULT_CONN_RATE = 5;
+export const DEFAULT_CONN_RATE = 2;
 
 let _allResources        = null;
 let _upgradeRandomNode   = null;
@@ -21,11 +21,11 @@ export const UPGRADE_DEFS = {
         label: 'CONDUIT',
         icon:  '⇌',
         levels: [
-            { cost: [['Iron Plates', 20], ['Screws', 20]],                                rate: 8 },
-            { cost: [['Iron Plates', 40], ['Screws', 40], ['Copper Spool', 20]],          rate: 12 },
-            { cost: [['Iron Plates', 80], ['Screws', 60], ['Steel', 30]],                 rate: 20 },
-            { cost: [['Steel', 80], ['Copper Spool', 80], ['Glass', 30]],                 rate: 30 },
-            { cost: [['Steel', 150], ['Copper Spool', 150], ['Solder', 60]],              rate: 50 },
+            { cost: [['Iron Plates', 100], ['Screws', 60]],                     rate: 3 },
+            { cost: [['Iron Plates', 200], ['Copper Spool', 150]],              rate: 5 },
+            { cost: [['Iron Plates', 200], ['Copper Spool', 200], ['Steel', 100]], rate: 8 },
+            { cost: [['Steel', 200], ['Copper Spool', 200], ['Glass', 100]],    rate: 12 },
+            { cost: [['Steel', 400], ['Silicon', 200], ['Motor', 60]],          rate: 20 },
         ],
         description: 'Increases pipe bandwidth. Higher levels allow more resources to flow per connection per tick.',
     },
@@ -235,6 +235,7 @@ export function onTaskComplete() {
         const key  = keys[Math.floor(Math.random() * keys.length)];
         const res  = _allResources.dictionnary[key];
         res.capacity *= 2;
+        res.capLevel = (res.capLevel || 0) + 1;
         _updateDisplay(key);
         _pushMessage?.(`🤖 KP-7: ${key} capacity expanded to ${res.capacity}.`, 'milestone');
     }

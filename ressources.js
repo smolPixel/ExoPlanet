@@ -11,14 +11,14 @@ var player = new character();
 
 // Bumped when the game content changes incompatibly. Older saves keep only
 // the player's real-life data (goals, task list, stats, options).
-const SAVE_VERSION = 3;
+const SAVE_VERSION = 4;
 
 // ── Resources ─────────────────────────────────────────────────
 
 class Resource {
     constructor(name, quantity, capacity) {
         this.name = name; this.quantity = quantity;
-        this.capacity = capacity; this.playerBonus = 0;
+        this.capacity = capacity; this.capLevel = 0; this.playerBonus = 0;
     }
     load_ressource(data) {
         for (const [k, v] of Object.entries(data)) { if (k in this) this[k] = v; }
@@ -299,8 +299,7 @@ function _updateActionDisplay() {
         a === 'Energy'  ? 'ACTION: CRANKING GENERATOR' :
         !a              ? 'ACTION: IDLE' :
         _canGather(a)   ? `ACTION: GATHERING ${a.toUpperCase()}` :
-        _craftableBy(a) ? `ACTION: CRAFTING ${a.toUpperCase()}` :
-                          `ACTION: CRAFTING ${a.toUpperCase()} — NEEDS ${_handInputs(a)}`;
+                          `ACTION: CRAFTING ${a.toUpperCase()}`;
 }
 
 function _restoreAssignmentUI() {
@@ -364,7 +363,7 @@ function _craftableBy(key) { return handRecipesFor(key).find(r => _craftsPossibl
 
 function _handInputs(key) {
     const r = handRecipesFor(key)[0];
-    return r ? r.inputs.map(([k]) => k.toUpperCase()).join(' + ') : 'A RECIPE';
+    return r ? r.inputs.map(([k]) => k).join(' + ') : 'inputs';
 }
 
 function TickResource(res) {
@@ -377,6 +376,11 @@ function TickResource(res) {
             if (r) {
                 const n = _craftsPossible(r);
                 tryProduce(r.outputs.map(([k, q]) => [k, q * n]), r.inputs.map(([k, q]) => [k, q * n]));
+            } else {
+                // Nothing left to work with: go rest instead of standing idle
+                const full = res.quantity >= res.capacity;
+                pushMessage(full ? `${res.name} storage is full. Going back to rest.` : `Out of ${_handInputs(res.name)} for ${res.name}. Going back to rest.`, 'info');
+                setAssignment('rest');
             }
         }
     }
@@ -482,7 +486,7 @@ function _wipeGameState({ resetStats = false } = {}) {
     reset_progression();
     reset_exploration();
     for (const [name, res] of Object.entries(all_resources.dictionnary)) {
-        res.quantity = 0; res.capacity = BALANCE.defaultCapacity; res.playerBonus = 0;
+        res.quantity = 0; res.capacity = BALANCE.defaultCapacity; res.capLevel = 0; res.playerBonus = 0;
         updateResource(name, res.quantity, res.capacity);
     }
     Object.keys(_milestones).forEach(k => { _milestones[k] = false; });

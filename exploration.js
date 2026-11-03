@@ -137,19 +137,12 @@ export function describeExpedition() {
 function _startExpedition(zoneId) {
     const z = ZONES[zoneId];
     if (!zoneStatus(zoneId).available) return;
-    if (mentalHealth < B.minMentalToExplore) {
-        _pushMessage?.('⚠ Too shaken to head out. REST first.', 'warning');
-        return;
-    }
-    if (stamina < 5) {
-        _pushMessage?.('⚠ Too exhausted to head out. REST first.', 'warning');
-        return;
-    }
     _exp = { zone: zoneId, travelLeft: _travelTicks(z), foodTicks: 0, warned: false };
     _setAssignment?.('explore');
     _pushMessage?.(`Heading out to ${z.name}.`, 'info');
-    if (!hasMilestone('robot_helper') && zoneId === 'inner_plateau') {
-        _hint('p0_explore', 'Remember: without KP-7, fainting out there is fatal. Come home to REST in time.');
+    if (!hasMilestone('robot_helper')) {
+        if (z.distance > 0) _hint('p0_far', `⚠ ${z.name} is far, and things hunt out there. Without KP-7, if you collapse or get run down when you're spent, you die and the colony dies with you.`);
+        else                _hint('p0_explore', 'Remember: without KP-7, fainting out there is fatal. Come home to REST in time.');
     }
 }
 
@@ -188,6 +181,7 @@ function _encounter(zone) {
     stamina      = Math.max(0, stamina - B.chaseStamina);
     mentalHealth = Math.max(0, mentalHealth - B.chaseMental);
     _pushMessage?.(`⚠ A ${enemy.name} chased you out of ${zone.name}!`, 'warning');
+    if (stamina <= 0) { _faint(); return; }   // run down with nothing left
     if (getPhase() < 2) _hint(`chase_${enemy.name}`, `That was a ${enemy.name}. Nothing we can build yet will stop one — when it charges, run.`);
     else                _hint(`chase2_${enemy.name}`, `A ${enemy.counter.toUpperCase()} would deal with ${enemy.name}s. The Assembler can make one.`);
     _endExpedition(null);
@@ -250,6 +244,7 @@ function _tickExpedition() {
     const zf = zoneFound[zoneId] = zoneFound[zoneId] || {};
     const findChance = z.findRate
         * _statFactor('mental', B.mentalFindFactor)
+        * (B.mentalFindFloor + (1 - B.mentalFindFloor) * mentalHealth / 100)
         * (hasMilestone('longrange_comm') ? B.mapFindMult : 1);
     for (const [key, max] of Object.entries(z.deposits)) {
         if ((zf[key] || 0) >= max) continue;
@@ -362,9 +357,9 @@ function _renderMap() {
 
         const label = active
             ? (_exp.travelLeft > 0 ? `TRAVELLING ${_exp.travelLeft}s` : 'EXPLORING')
-            : (status.available ? 'AVAILABLE' : status.reason);
+            : (status.available ? (!hasMilestone('robot_helper') && z.distance > 0 ? '⚠ NO RESCUE — HIGH RISK' : 'AVAILABLE') : status.reason);
         const pct   = _surveyPct(id);
-        const danger = z.encounter && getPhase() >= z.encounter.minPhase && z.encounter.rate >= 0.004 ? ' · ⚠ HOSTILES' : '';
+        const danger = z.encounter && getPhase() >= z.encounter.minPhase && z.encounter.rate >= 0.003 ? ' · ⚠ HOSTILES' : '';
         const unit  = z.final ? 'CROSSED' : 'SURVEYED';
 
         tile.innerHTML =

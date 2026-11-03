@@ -25,8 +25,8 @@ const PHASES = [
         objective: 'Repair the long-range comm',
         entry: [
             'KP-7 is online. If you collapse now, it will drag you home. The rest of the plateau is within reach.',
-            'The shoreline has seaweed and coral limestone. Seaweed makes PLA and Biomass in the Transformer. Limestone + charcoal + iron ore makes Steel in the Smelter.',
-            'Next goal: repair the long-range comm array. Copper spools, steel and PLA.',
+            'The shoreline has seaweed and coral limestone. Seaweed makes PLA and Biomass in the Transformer. Limestone + charcoal + iron ore makes Steel in the Smelter — and steel smelting is power-hungry. Wood burners will not carry it.',
+            'Burn METHANE instead: seaweed to biomass, biomass to methane. Next goal: repair the long-range comm array. Copper spools, steel and PLA, in serious quantity. Deposits are finite, so raise machine levels.',
             'Packaged food will make your expeditions last much longer. And keep an eye out — something lives out there.',
         ],
     },
@@ -34,18 +34,18 @@ const PHASES = [
         label:     'PHASE 2',
         objective: 'Build the SuperProcessor module',
         entry: [
-            'Uplink restored. Orbital imagery is coming through — I can see the whole region now, and path you straight to anything we have found.',
+            'Uplink restored. Orbital imagery and the old colony archive are coming through: the whole map, and the whole construction tree. Check BLUEPRINTS.',
             'North: sand dunes. West: a burned forest, and beyond it… structures. A village? There is gold in the hills nearby.',
             'The forest is far from drinkable water: you\'ll need a WATER FILTER (sand + charcoal). And weapons — Landos on the ground, Beelos in the air. A sword and a crossbow.',
-            'Goal: a SuperProcessor module for my core. Silicon and gold make SuperComputers. Fifteen of them should do it.',
+            'Goal: a SuperProcessor module for my core, built from SuperComputers. I need it to run the Exoarmor\'s servo control. Silicon and gold, and a lot of power: think wind turbines.',
         ],
     },
     {
         label:     'FINALE',
         objective: 'Build the Exoarmor, then jump the east canyon',
         entry: [
-            '…oh. Oh, that is much better. I can see the full construction tree now — everything this colony could become.',
-            'One blueprint stands out: an EXOARMOR. Steel, motors and copper spools. With it, you could jump the eastern canyon.',
+            '…oh. Oh, that is much better. I can finally solve the servo control for the suit.',
+            'The EXOARMOR is cleared for construction. Steel, motors and copper spools. With it, you can jump the eastern canyon.',
             'Whatever is on the other side, we have never seen it. Build the suit.',
         ],
     },
@@ -214,8 +214,10 @@ function _openBlueprints() {
     });
     html += `<div class="bp-group"><div class="bp-group-title">★ MILESTONES</div>`;
     Object.entries(BUILDINGS).filter(([, d]) => d.kind === 'milestone').forEach(([id, d]) => {
-        if (!isUnlocked(d.unlock)) { html += `<div class="bp-row bp-locked">??? — LOCKED</div>`; return; }
-        html += `<div class="bp-row${_milestones[id] ? ' bp-done' : ''}"><span>${d.icon} ${d.label}</span><span class="bp-arrow">←</span><span>${_fmtList(d.needs)}</span>${_milestones[id] ? '<span class="bp-check">✓</span>' : ''}</div>`;
+        // Long-range comm reveals the whole tree, even what can't be built yet
+        if (!isUnlocked(d.unlock) && _phase < 2) { html += `<div class="bp-row bp-locked">??? — LOCKED</div>`; return; }
+        const later = isUnlocked(d.unlock) ? '' : '<span class="bp-dim">NEEDS SUPERPROCESSOR</span>';
+        html += `<div class="bp-row${_milestones[id] ? ' bp-done' : ''}"><span>${d.icon} ${d.label}</span><span class="bp-arrow">←</span><span>${_fmtList(d.needs)}</span>${_milestones[id] ? '<span class="bp-check">✓</span>' : later}</div>`;
     });
     html += `</div>`;
 
