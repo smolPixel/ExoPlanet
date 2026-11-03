@@ -27,9 +27,9 @@ This is a browser-based idle/RPG game. `ressources.js` is the single entry point
 
 ### Data flow
 
-- **Resources** (`AllRessources.dictionnary`, built from `RESOURCES`) are the base stockpile. The character can gather `manual` resources by hand (click the inventory cell). Everything else comes from the factory graph.
+- **Resources** (`AllRessources.dictionnary`, built from `RESOURCES`) are the base stockpile. Clicking an inventory cell assigns the character to it: discovered `manual` resources are gathered for free, anything else with an unlocked recipe is crafted by hand from stockpile inputs (`Physical` units per tick). The factory graph automates the same work.
 - **Factory graph**: an INVENTORY node bridges the stockpile and pipes. Generators tick first and fill the energy pool; consumers only fire if they get their full energy draw. Extractors consume one deposit each when placed.
-- **Crafter nodes** (transformer / smelter / assembler) pick their recipe on the node; changing recipe flushes buffers back to the stockpile and removes the node's pipes.
+- **Crafter nodes** pick their recipe on the node. Smelter makes bars (ore and alloys), Transformer converts one material into another (bars into parts, organics, minerals), Assembler combines parts into finished items. Changing recipe flushes buffers back to the stockpile and removes the node's pipes.
 - **Milestone nodes** (`kind: 'milestone'`) accumulate their `needs`, then disappear and call `completeMilestone()`, which advances the phase.
 - **Unlocks** are phase-based: a building / recipe with `unlock: n` is available once `getPhase() >= n`.
 - **Exploration** drains stamina; Physical lowers drain, Mental raises discovery, Environmental lowers encounters. Fainting without KP-7 = death → `_wipeGameState({ resetStats: true })`, which keeps daily goals, the task list and options.

@@ -7,7 +7,7 @@
 // ============================================================
 
 import { BUILDINGS, RECIPES, RECIPE_BY_ID, RESOURCES, resSlug } from './gamedata.js';
-import { isBuildingUnlocked, unlockedRecipesFor, hasMilestone, completeMilestone, isRecipeUnlocked } from './progression.js';
+import { isBuildingUnlocked, unlockedRecipesFor, handRecipesFor, hasMilestone, completeMilestone, isRecipeUnlocked } from './progression.js';
 
 // ── Node definitions (built from gamedata BUILDINGS / RECIPES) ─
 // Crafter nodes (transformer / smelter / assembler) get their ports from the
@@ -69,7 +69,7 @@ export const ROUTER_DEFS = {
     merger: {
         label: 'MERGER',
         icon: '⊕',
-        cost: [{ id: 'Iron Bars', qty: 5 }],
+        cost: [{ id: 'Iron Bars', qty: 15 }],
         inputs:  [
             { id: 'in_0', label: 'A', color: '#55ddbb', generic: true },
             { id: 'in_1', label: 'B', color: '#55ddbb', generic: true },
@@ -81,7 +81,7 @@ export const ROUTER_DEFS = {
     splitter: {
         label: 'SPLITTER',
         icon: '⊗',
-        cost: [{ id: 'Iron Bars', qty: 5 }],
+        cost: [{ id: 'Iron Bars', qty: 15 }],
         inputs:  [{ id: 'in', label: 'IN', color: '#55ddbb', generic: true }],
         outputs: [
             { id: 'out_0', label: 'A', color: '#55ddbb', generic: true },
@@ -333,7 +333,8 @@ function _nodeTooltipHtml(def, level, missingIds = []) {
     const lvlStr = level
         ? `<div class="tt-title">LEVEL</div><ul><li>L${level}/5 · ≤${LEVEL_MAX_OUT_CONN[level - 1]} out/port</li></ul>`
         : '';
-    return `${lvlStr}<div class="tt-title">PLACEMENT COST</div><ul>${place}</ul>` +
+    const about = `<div class="tt-title">${def.label}</div>` + (def.description ? `<p class="tt-desc">${def.description}</p>` : '');
+    return `${about}${lvlStr}<div class="tt-title">PLACEMENT COST</div><ul>${place}</ul>` +
            `<div class="tt-title">INPUTS</div><ul>${ins}</ul>` +
            `<div class="tt-title">OUTPUTS</div><ul>${outs}</ul>`;
 }
@@ -347,7 +348,8 @@ function _sidebarTooltipHtml(type, level, missingIds = []) {
     const place = def.cost.map(c => `<li${missingSet.has(c.id) ? ' class="tt-missing"' : ''}>${c.id} ×${c.qty}</li>`).join('') || '<li>FREE</li>';
     const mult  = LEVEL_RATE_MULT[level - 1] || 1;
     const recipes = unlockedRecipesFor(type).map(r => `<li>${_recipeLabel(r)}</li>`).join('') || '<li>—</li>';
-    return `<div class="tt-title">LEVEL</div><ul><li>L${level}/5 · rate ×${mult} · ${BUILDINGS[type].energy * mult} energy/t</li></ul>` +
+    return `<div class="tt-title">${def.label}</div><p class="tt-desc">${BUILDINGS[type].description}</p>` +
+           `<div class="tt-title">LEVEL</div><ul><li>L${level}/5 · rate ×${mult} · ${BUILDINGS[type].energy * mult} energy/t</li></ul>` +
            `<div class="tt-title">PLACEMENT COST</div><ul>${place}</ul>` +
            `<div class="tt-title">RECIPES (pick on node)</div><ul>${recipes}</ul>`;
 }
@@ -360,7 +362,7 @@ function _milestoneTooltipHtml(node, def) {
         const full    = current >= needed;
         return `<li style="${full ? 'color:var(--green)' : ''}">${inp.label}: ${current}/${needed} (${pct}%)</li>`;
     });
-    return `<div class="tt-title">${node ? 'ACCUMULATING' : 'REQUIRES'}</div><ul>${rows.join('')}</ul>` +
+    return `<div class="tt-title">${def.label}</div><div class="tt-title">${node ? 'ACCUMULATING' : 'REQUIRES'}</div><ul>${rows.join('')}</ul>` +
            `<p class="tt-desc">${def.description}</p>`;
 }
 
@@ -409,13 +411,24 @@ function _canGatherByHand(res, discovered) {
     return !!res.manual && (res.key === 'Energy' || !!discovered[res.key]);
 }
 
+function _handLines(res, discovered) {
+    if (_canGatherByHand(res, discovered)) {
+        return { title: res.key === 'Energy' ? 'CRANK BY HAND' : 'GATHER BY HAND', lines: ['Click to assign the character'] };
+    }
+    const recipes = handRecipesFor(res.key);
+    return recipes.length
+        ? { title: 'CRAFT BY HAND', lines: ['Click to assign the character', ...recipes.map(_recipeLabel)] }
+        : null;
+}
+
 function _renderInventoryBar() {
     const bar = document.getElementById('factory-inventory-bar');
     if (!bar) return;
     bar.innerHTML = '';
     const discovered = _getDiscovered ? _getDiscovered() : {};
     RESOURCES.filter(res => _isResourceKnown(res, discovered)).forEach(item => {
-        const manual = _canGatherByHand(item, discovered);
+        const hand   = _handLines(item, discovered);
+        const manual = !!hand;
         const cell = document.createElement('div');
         cell.className = `inv-bar-cell${manual ? ' inv-bar-manual' : ''}`;
         cell.id = `assign-${resSlug(item.key)}`;
@@ -428,8 +441,8 @@ function _renderInventoryBar() {
                 ? `<div class="tt-title" style="color:var(--red)">${overflow} IN QUEUE</div>`
                 : '';
             const producers = _producersOf(item.key);
-            const handHtml  = manual
-                ? `<div class="tt-title">${item.key === 'Energy' ? 'CRANK BY HAND' : 'GATHER BY HAND'}</div><ul><li>Click to assign the character</li></ul>`
+            const handHtml  = hand
+                ? `<div class="tt-title">${hand.title}</div><ul>${hand.lines.map(l => `<li>${l}</li>`).join('')}</ul>`
                 : '';
             const prodHtml  = producers.length
                 ? `<div class="tt-title">PRODUCED BY</div><ul>${producers.map(p => `<li>${p}</li>`).join('')}</ul>`
@@ -909,6 +922,10 @@ function _renderSidebar() {
     sidebar.appendChild(_makeRoutingBar());
 
     SIDEBAR_SECTIONS.forEach(({ id: sectionId, label }) => {
+        // No header at all when there is no milestone to build right now
+        if (sectionId === 'milestone' && !Object.entries(NODE_DEFS).some(([type, def]) =>
+            def.section === sectionId && _isSidebarVisible(type, def, _getDiscovered ? _getDiscovered() : {}))) return;
+
         // Section header
         const header = document.createElement('div');
         header.className = 'fsb-section-header';
@@ -928,7 +945,6 @@ function _renderSidebar() {
         const types = Object.entries(NODE_DEFS).filter(([type, def]) =>
             def.section === sectionId && _isSidebarVisible(type, def, discovered)
         );
-        if (sectionId === 'milestone' && types.length === 0) return;
 
         if (types.length === 0) {
             const empty = document.createElement('div');

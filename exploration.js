@@ -31,8 +31,8 @@ let _exp = null;
 let _hints = {};
 
 const FIRST_FIND_HINTS = {
-    'Copper Ore': 'Copper! Smelt it into copper spools — KP-7\'s wiring needs them.',
-    'Tin Ore':    'Tin ore. Copper + tin in the Smelter gives Bronze, and the Assembler turns bronze into screws.',
+    'Copper Ore': 'Copper! Smelt it into copper bars, then a Transformer winds them into spools. KP-7\'s wiring needs them.',
+    'Tin Ore':    'Tin ore. Copper + tin in the Smelter gives Bronze, and a Transformer turns bronze into screws.',
     'Seaweed':    'Seaweed beds. The Transformer can turn this into PLA or Biomass.',
     'Limestone':  'Coral limestone. Smelt it with charcoal and iron ore to make Steel.',
     'Sand':       'Sand! Silicon, glass, and the water filter all start here.',

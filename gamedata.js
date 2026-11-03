@@ -38,7 +38,8 @@ export const BALANCE = {
 
 // ── Resources ─────────────────────────────────────────────────
 // kind: 'energy' | 'raw' | 'item' | 'equipment' | 'consumable'
-// manual: the character can gather it by hand from the base (click its inventory cell).
+// manual: once discovered, the character can gather it by hand (click its inventory cell).
+// Anything with an unlocked recipe can also be crafted by hand from stockpile inputs.
 export const RESOURCES = [
     { key: 'Energy',        icon: '⚡', color: '#00ff88', kind: 'energy', manual: true },
     { key: 'Wood',          icon: '⬟', color: '#8b5e14', kind: 'raw', manual: true },
@@ -47,12 +48,13 @@ export const RESOURCES = [
     { key: 'Tin Ore',       icon: '◇', color: '#c8c8d8', kind: 'raw', manual: true },
     { key: 'Seaweed',       icon: '≋', color: '#2e8b57', kind: 'raw', manual: true },
     { key: 'Limestone',     icon: '▢', color: '#d8d0b0', kind: 'raw', manual: true },
-    { key: 'Sand',          icon: '∴', color: '#e0c070', kind: 'raw' },
-    { key: 'Gold',          icon: '✪', color: '#ffd700', kind: 'raw' },
-    { key: 'Charcoal',      icon: '●', color: '#777777', kind: 'raw' },
+    { key: 'Sand',          icon: '∴', color: '#e0c070', kind: 'raw', manual: true },
+    { key: 'Gold',          icon: '✪', color: '#ffd700', kind: 'raw', manual: true },
+    { key: 'Charcoal',      icon: '●', color: '#777777', kind: 'raw', manual: true },
     { key: 'Biomass',       icon: '♣', color: '#6b8e23', kind: 'item' },
     { key: 'Copper Spool',  icon: '⌀', color: '#dd9944', kind: 'item' },
     { key: 'Iron Bars',     icon: '▭', color: '#8899aa', kind: 'item' },
+    { key: 'Copper Bars',   icon: '▬', color: '#c98a55', kind: 'item' },
     { key: 'Iron Plates',   icon: '▣', color: '#b0b8c0', kind: 'item' },
     { key: 'Bronze',        icon: '◉', color: '#cd7f32', kind: 'item' },
     { key: 'Screws',        icon: '✦', color: '#88aacc', kind: 'item' },
@@ -77,26 +79,29 @@ export function resSlug(key) { return key.toLowerCase().replace(/\s+/g, '_'); }
 
 // ── Recipes ───────────────────────────────────────────────────
 // building: 'transformer' | 'smelter' | 'assembler'. unlock = phase index.
+// Smelter makes bars, Transformer converts one material into another,
+// Assembler combines parts into finished items.
 export const RECIPES = [
-    // Transformer — organic conversions
-    { id: 'biomass_wood',    building: 'transformer', unlock: 0, inputs: [['Wood', 1]],     outputs: [['Biomass', 1]] },
-    { id: 'charcoal',        building: 'transformer', unlock: 0, inputs: [['Wood', 1]],     outputs: [['Charcoal', 1]] },
-    { id: 'biomass_seaweed', building: 'transformer', unlock: 1, inputs: [['Seaweed', 1]],  outputs: [['Biomass', 1]] },
-    { id: 'pla',             building: 'transformer', unlock: 1, inputs: [['Seaweed', 1]],  outputs: [['PLA', 1]] },
-    { id: 'methane_ammonia', building: 'transformer', unlock: 1, inputs: [['Biomass', 1]],  outputs: [['Methane', 1], ['Ammonia', 1]] },
-
-    // Smelter — metal processing
-    { id: 'copper_spool',    building: 'smelter', unlock: 0, inputs: [['Copper Ore', 1]], outputs: [['Copper Spool', 1]] },
+    // Smelter — ore and alloys into bars
     { id: 'iron_bars',       building: 'smelter', unlock: 0, inputs: [['Iron Ore', 1]],   outputs: [['Iron Bars', 1]] },
+    { id: 'copper_bars',     building: 'smelter', unlock: 0, inputs: [['Copper Ore', 1]], outputs: [['Copper Bars', 1]] },
     { id: 'bronze',          building: 'smelter', unlock: 0, inputs: [['Copper Ore', 1], ['Tin Ore', 1]], outputs: [['Bronze', 1]] },
     { id: 'steel',           building: 'smelter', unlock: 1, inputs: [['Charcoal', 1], ['Limestone', 1], ['Iron Ore', 1]], outputs: [['Steel', 1]] },
-    { id: 'glass',           building: 'smelter', unlock: 2, inputs: [['Sand', 1], ['Tin Ore', 1], ['Limestone', 1]], outputs: [['Glass', 1]] },
-    { id: 'silicon',         building: 'smelter', unlock: 2, inputs: [['Sand', 1]],       outputs: [['Silicon', 1]] },
     { id: 'solder',          building: 'smelter', unlock: 2, inputs: [['Copper Ore', 1], ['Tin Ore', 1]], outputs: [['Solder', 1]] },
 
+    // Transformer — bars into parts, plus organic and mineral conversions
+    { id: 'iron_plates',     building: 'transformer', unlock: 0, inputs: [['Iron Bars', 1]],   outputs: [['Iron Plates', 1]] },
+    { id: 'copper_spool',    building: 'transformer', unlock: 0, inputs: [['Copper Bars', 1]], outputs: [['Copper Spool', 1]] },
+    { id: 'screws',          building: 'transformer', unlock: 0, inputs: [['Bronze', 1]],      outputs: [['Screws', 1]] },
+    { id: 'biomass_wood',    building: 'transformer', unlock: 0, inputs: [['Wood', 1]],        outputs: [['Biomass', 1]] },
+    { id: 'charcoal',        building: 'transformer', unlock: 0, inputs: [['Wood', 1]],        outputs: [['Charcoal', 1]] },
+    { id: 'biomass_seaweed', building: 'transformer', unlock: 1, inputs: [['Seaweed', 1]],     outputs: [['Biomass', 1]] },
+    { id: 'pla',             building: 'transformer', unlock: 1, inputs: [['Seaweed', 1]],     outputs: [['PLA', 1]] },
+    { id: 'methane_ammonia', building: 'transformer', unlock: 1, inputs: [['Biomass', 1]],     outputs: [['Methane', 1], ['Ammonia', 1]] },
+    { id: 'silicon',         building: 'transformer', unlock: 2, inputs: [['Sand', 1]],        outputs: [['Silicon', 1]] },
+    { id: 'glass',           building: 'transformer', unlock: 2, inputs: [['Sand', 1], ['Tin Ore', 1], ['Limestone', 1]], outputs: [['Glass', 1]] },
+
     // Assembler — components and items
-    { id: 'iron_plates',     building: 'assembler', unlock: 0, inputs: [['Iron Bars', 1]], outputs: [['Iron Plates', 1]] },
-    { id: 'screws',          building: 'assembler', unlock: 0, inputs: [['Bronze', 1]],    outputs: [['Screws', 1]] },
     { id: 'packaged_food',   building: 'assembler', unlock: 1, inputs: [['Tin Ore', 1], ['Seaweed', 1], ['PLA', 1]], outputs: [['Packaged Food', 1]] },
     { id: 'agri_booster',    building: 'assembler', unlock: 1, inputs: [['Limestone', 1], ['Ammonia', 1]], outputs: [['Agri Booster', 1]] },
     { id: 'water_filter',    building: 'assembler', unlock: 2, inputs: [['Sand', 10], ['Charcoal', 10]], outputs: [['Water Filter', 1]] },
@@ -115,45 +120,45 @@ export const RECIPE_BY_ID = Object.fromEntries(RECIPES.map(r => [r.id, r]));
 export const BUILDINGS = {
     // Raw extraction
     wood_drone:         { kind: 'extractor', label: 'WOOD DRONE',      icon: '🌲', section: 'raw', unlock: 0, extracts: 'Wood',       rate: 2, energy: 1,
-                          cost: [['Wood', 10], ['Iron Ore', 5]] },
+                          cost: [['Wood', 60], ['Iron Bars', 30]] },
     iron_miner:         { kind: 'extractor', label: 'IRON MINER',      icon: '⛏', section: 'raw', unlock: 0, extracts: 'Iron Ore',   rate: 1, energy: 1,
-                          cost: [['Wood', 15], ['Iron Ore', 5]] },
+                          cost: [['Wood', 60], ['Iron Bars', 40]] },
     copper_mine:        { kind: 'extractor', label: 'COPPER MINE',     icon: '🪨', section: 'raw', unlock: 0, extracts: 'Copper Ore', rate: 1, energy: 1,
-                          cost: [['Wood', 10], ['Iron Bars', 5]] },
+                          cost: [['Wood', 60], ['Iron Bars', 50]] },
     tin_mine:           { kind: 'extractor', label: 'TIN MINE',        icon: '⛰', section: 'raw', unlock: 0, extracts: 'Tin Ore',    rate: 1, energy: 1,
-                          cost: [['Wood', 10], ['Iron Bars', 5]] },
+                          cost: [['Wood', 60], ['Iron Bars', 50]] },
     seaweed_farm:       { kind: 'extractor', label: 'SEAWEED FARM',    icon: '🌿', section: 'raw', unlock: 1, extracts: 'Seaweed',    rate: 2, energy: 1,
-                          cost: [['Iron Plates', 10], ['Copper Spool', 5]] },
+                          cost: [['Iron Plates', 40], ['Copper Spool', 20]] },
     limestone_quarry:   { kind: 'extractor', label: 'LIMESTONE QUARRY', icon: '🪸', section: 'raw', unlock: 1, extracts: 'Limestone', rate: 1, energy: 1,
-                          cost: [['Iron Plates', 10], ['Screws', 10]] },
+                          cost: [['Iron Plates', 40], ['Screws', 40]] },
     sand_excavator:     { kind: 'extractor', label: 'SAND EXCAVATOR',  icon: '🏜', section: 'raw', unlock: 2, extracts: 'Sand',       rate: 2, energy: 2,
-                          cost: [['Steel', 10], ['Screws', 10]] },
+                          cost: [['Steel', 40], ['Screws', 40]] },
     charcoal_scavenger: { kind: 'extractor', label: 'CHARCOAL PICKER', icon: '🔥', section: 'raw', unlock: 2, extracts: 'Charcoal',   rate: 2, energy: 1,
-                          cost: [['Iron Plates', 15], ['Screws', 10]] },
+                          cost: [['Iron Plates', 60], ['Screws', 40]] },
     gold_drill:         { kind: 'extractor', label: 'GOLD DRILL',      icon: '✪', section: 'raw', unlock: 2, extracts: 'Gold',       rate: 1, energy: 3,
-                          cost: [['Steel', 20], ['Copper Spool', 10]] },
+                          cost: [['Steel', 80], ['Copper Spool', 40]] },
 
     // Power
     biomass_burner:  { kind: 'generator', label: 'BIOMASS BURNER',  icon: '♨', section: 'energy', unlock: 0, fuel: ['Biomass', 1],  power: 5,
-                       cost: [['Iron Ore', 15], ['Wood', 10]] },
+                       cost: [['Wood', 60], ['Iron Bars', 40]] },
     charcoal_burner: { kind: 'generator', label: 'CHARCOAL BURNER', icon: '🜂', section: 'energy', unlock: 0, fuel: ['Charcoal', 1], power: 8,
-                       cost: [['Iron Bars', 10], ['Wood', 10]] },
+                       cost: [['Wood', 60], ['Iron Bars', 60]] },
     methane_burner:  { kind: 'generator', label: 'METHANE BURNER',  icon: '☄', section: 'energy', unlock: 1, fuel: ['Methane', 1],  power: 12,
-                       cost: [['Steel', 10], ['Copper Spool', 10]] },
+                       cost: [['Steel', 40], ['Copper Spool', 40]] },
     eolienne:        { kind: 'generator', label: 'EOLIENNE',        icon: '✇', section: 'energy', unlock: 2, fuel: null,            power: 6,
-                       cost: [['PLA', 20], ['Glass', 20]] },
+                       cost: [['PLA', 80], ['Glass', 80]] },
 
     // Production (multi-recipe)
     transformer: { kind: 'crafter', label: 'TRANSFORMER', icon: '⚗', section: 'production', unlock: 0, energy: 1,
-                   cost: [['Wood', 20], ['Iron Ore', 10]],  description: 'Organic conversions' },
+                   cost: [['Wood', 80], ['Iron Bars', 50]],  description: 'Turns bars into parts, and converts organics and minerals' },
     smelter:     { kind: 'crafter', label: 'SMELTER',     icon: '♒', section: 'production', unlock: 0, energy: 2,
-                   cost: [['Iron Ore', 20], ['Wood', 20]],  description: 'Metal processing' },
-    assembler:   { kind: 'crafter', label: 'ASSEMBLER',   icon: '⚒', section: 'production', unlock: 0, energy: 2,
-                   cost: [['Iron Bars', 20], ['Wood', 20]], description: 'Components and items' },
+                   cost: [['Wood', 80], ['Iron Ore', 80]],  description: 'Smelts ore and alloys into bars' },
+    assembler:   { kind: 'crafter', label: 'ASSEMBLER',   icon: '⚒', section: 'production', unlock: 1, energy: 2,
+                   cost: [['Iron Plates', 60], ['Screws', 40]], description: 'Combines parts into finished items' },
 
     // Logistics
     inventory:   { kind: 'inventory', label: 'INVENTORY', icon: '📦', section: 'special', unlock: 0,
-                   cost: [['Iron Bars', 10], ['Wood', 10]], description: 'Bridge between pipes and the base stockpile' },
+                   cost: [['Wood', 60], ['Iron Bars', 40]], description: 'Bridge between pipes and the base stockpile' },
 
     // Milestones — one-shot accumulators that end a phase
     robot_helper:   { kind: 'milestone', label: 'KP-7 ROBOT HELPER', icon: '🤖', section: 'milestone', unlock: 0, cost: [],

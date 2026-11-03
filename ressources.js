@@ -3,7 +3,7 @@ import { daily, set_goals, Goals } from "./goals.js";
 import { init_factories, init_canvas_cancel, tickNodeGraph, save_factories, load_factories, upgradeRandomNode, setConnTransferRate, resetFactory, refreshDeposits } from "./factories.js";
 import { init_upgrades, save_upgrades, load_upgrades, reset_upgrades } from "./upgrades.js";
 import { init_options, save_dyn_settings, load_dyn_settings } from "./options.js";
-import { init_progression, init_phase_overlay, fire_phase_entry, save_progression, load_progression, reset_progression, devSetPhase, getPhase, kelpy, showStoryOverlay } from "./progression.js";
+import { handRecipesFor, init_progression, init_phase_overlay, fire_phase_entry, save_progression, load_progression, reset_progression, devSetPhase, getPhase, kelpy, showStoryOverlay } from "./progression.js";
 import { init_exploration, tickExploration, openExploreModal, onAssignmentChanged, describeExpedition, getDeposits, getDiscovered, consumeDeposit, refundDeposit, addDeposit, save_exploration, load_exploration, reset_exploration, updateVitals, devSetStamina } from "./exploration.js";
 import { RESOURCES, BALANCE, resSlug } from "./gamedata.js";
 
@@ -11,7 +11,7 @@ var player = new character();
 
 // Bumped when the game content changes incompatibly. Older saves keep only
 // the player's real-life data (goals, task list, stats, options).
-const SAVE_VERSION = 2;
+const SAVE_VERSION = 3;
 
 // ── Resources ─────────────────────────────────────────────────
 
@@ -66,8 +66,8 @@ export function pushMessage(text, type = 'info', channel = 'system') {
     // channel: 'system' | 'kelpy'
     const entry = { text, type, time: new Date().toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' }) };
     const log = channel === 'kelpy' ? kelpyLog : systemLog;
-    log.unshift(entry);
-    if (log.length > MAX_LOG) log.pop();
+    log.push(entry);
+    if (log.length > MAX_LOG) log.shift();
 
     if (channel !== activeCommTab) {
         document.getElementById(`notif-${channel}`)?.classList.remove('hidden');
@@ -76,9 +76,12 @@ export function pushMessage(text, type = 'info', channel = 'system') {
     _renderEventLog();
 }
 
-function _renderEventLog() {
+// Oldest at the top, newest at the bottom. Stays pinned to the newest line
+// unless the player has scrolled up to read.
+function _renderEventLog(forceBottom = false) {
     const container = document.getElementById('event-log-entries');
     if (!container) return;
+    const pinned = forceBottom || container.scrollHeight - container.scrollTop - container.clientHeight < 30;
     const log = activeCommTab === 'kelpy' ? kelpyLog : systemLog;
     container.innerHTML = '';
     log.forEach(entry => {
@@ -87,6 +90,7 @@ function _renderEventLog() {
         row.innerHTML = `<span class="log-time">${entry.time}</span><span class="log-text">${entry.text}</span>`;
         container.appendChild(row);
     });
+    if (pinned) container.scrollTop = container.scrollHeight;
 }
 
 function _initCommsTabs() {
@@ -98,7 +102,7 @@ function _initCommsTabs() {
             tabEl?.classList.add('active');
             tabEl?.classList.remove('tab-flashing');
             document.getElementById(`notif-${ch}`)?.classList.add('hidden');
-            _renderEventLog();
+            _renderEventLog(true);
         });
     });
 }
@@ -125,7 +129,7 @@ function _checkMilestones() {
     }
     if (!_milestones.ironBars10 && d['Iron Bars'].quantity >= 10) {
         _milestones.ironBars10 = true;
-        kelpy('Iron bars. An ASSEMBLER presses them into plates. To pipe base stock into a machine, place an INVENTORY node — its OUT port draws from the stockpile, its IN port stores back.', 'info');
+        kelpy('Iron bars. A TRANSFORMER presses them into plates. To pipe base stock into a machine, place an INVENTORY node — its OUT port draws from the stockpile, its IN port stores back.', 'info');
     }
     if (!_milestones.ironPlates10 && d['Iron Plates'].quantity >= 10) {
         _milestones.ironPlates10 = true;
@@ -270,7 +274,7 @@ function _initChecklist() {
 
 // ── Character assignment ──────────────────────────────────────
 // One activity at a time: null (idle) | 'rest' | 'explore' | a resource key
-// (gathering / cranking by hand).
+// (gathering, cranking or crafting by hand).
 
 function _assignEl(a) {
     if (a === 'rest' || a === 'explore') return document.getElementById(`action-${a}`);
@@ -293,8 +297,10 @@ function _updateActionDisplay() {
         a === 'explore' ? `ACTION: ${describeExpedition() || 'EXPLORING'}` :
         a === 'rest'    ? 'ACTION: RESTING' :
         a === 'Energy'  ? 'ACTION: CRANKING GENERATOR' :
-        a               ? `ACTION: GATHERING ${a.toUpperCase()}` :
-                          'ACTION: IDLE';
+        !a              ? 'ACTION: IDLE' :
+        _canGather(a)   ? `ACTION: GATHERING ${a.toUpperCase()}` :
+        _craftableBy(a) ? `ACTION: CRAFTING ${a.toUpperCase()}` :
+                          `ACTION: CRAFTING ${a.toUpperCase()} — NEEDS ${_handInputs(a)}`;
 }
 
 function _restoreAssignmentUI() {
@@ -337,11 +343,42 @@ function updateResource(id, value, capacity) {
     }
 }
 
-// Gathering by hand: Physical units per tick, no inputs.
+// ── Working by hand ───────────────────────────────────────────
+// Physical units per tick. Discovered raw resources are gathered for free;
+// everything else is crafted from stockpile inputs with an unlocked recipe.
+
+function _canGather(key) {
+    const def = RESOURCES.find(r => r.key === key);
+    return !!def?.manual && (key === 'Energy' || !!getDiscovered()[key]);
+}
+
+function _craftsPossible(recipe) {
+    const d = all_resources.dictionnary;
+    let n = Math.floor(player.physical);
+    for (const [k, q] of recipe.inputs)  n = Math.min(n, Math.floor(Math.min(d[k].quantity, d[k].capacity) / q));
+    for (const [k, q] of recipe.outputs) n = Math.min(n, Math.floor((d[k].capacity - d[k].quantity) / q));
+    return n;
+}
+
+function _craftableBy(key) { return handRecipesFor(key).find(r => _craftsPossible(r) > 0) || null; }
+
+function _handInputs(key) {
+    const r = handRecipesFor(key)[0];
+    return r ? r.inputs.map(([k]) => k.toUpperCase()).join(' + ') : 'A RECIPE';
+}
+
 function TickResource(res) {
     if (res.playerBonus > 0) {
         res.playerBonus = player.physical;
-        tryProduce([[res.name, res.playerBonus]], []);
+        if (_canGather(res.name)) {
+            tryProduce([[res.name, res.playerBonus]], []);
+        } else {
+            const r = _craftableBy(res.name);
+            if (r) {
+                const n = _craftsPossible(r);
+                tryProduce(r.outputs.map(([k, q]) => [k, q * n]), r.inputs.map(([k, q]) => [k, q * n]));
+            }
+        }
     }
     updateResource(res.name, res.quantity, res.capacity);
 }
@@ -421,7 +458,7 @@ class ExoPlanet {
         if (s.upgrades)   load_upgrades(s.upgrades);
         if (s.systemLog)  systemLog = s.systemLog;
         if (s.kelpyLog)   kelpyLog  = s.kelpyLog;
-        _renderEventLog();
+        _renderEventLog(true);
         for (const [name, res] of Object.entries(all_resources.dictionnary)) {
             updateResource(name, res.quantity, res.capacity);
         }

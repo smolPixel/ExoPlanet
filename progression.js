@@ -17,7 +17,7 @@ const PHASES = [
             'Kelpy online. You survived the crash — barely. I\'m the ship\'s guidance AI. Call me Kelpy.',
             'First priority: a KP-7 robot helper. It needs copper spools, iron plates and screws. Place its frame on the factory grid and pipe the parts in.',
             '⚠ A warning: right now, if you faint out there, no one is coming to get you. Watch your STAMINA and come back to REST before it runs out.',
-            'Tip: click ⚡ ENERGY in the stockpile to crank the emergency generator by hand. Click WOOD or IRON ORE to gather by hand.',
+            'Tip: click anything in the stockpile to work on it by hand. ⚡ ENERGY cranks the generator, WOOD and IRON ORE are gathered, and IRON BARS are made from iron ore you already hold.',
         ],
     },
     {
@@ -109,6 +109,10 @@ export function isBuildingUnlocked(type) {
 export function isRecipeUnlocked(recipe) { return isUnlocked(recipe.unlock); }
 export function unlockedRecipesFor(building) {
     return RECIPES.filter(r => r.building === building && isRecipeUnlocked(r));
+}
+// Unlocked recipes that output a resource (what hand-crafting can use).
+export function handRecipesFor(key) {
+    return RECIPES.filter(r => isRecipeUnlocked(r) && r.outputs.some(([k]) => k === key));
 }
 
 // ── Mutations ─────────────────────────────────────────────────
