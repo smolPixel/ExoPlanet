@@ -15,7 +15,7 @@
         <span class="title-bracket">[</span>EXO<span class="title-accent">PLANET</span><span class="title-bracket">]</span>
     </div>
     <div class="hud-meta">
-        <button type="button" id="blueprints-btn" class="hud-btn">BLUEPRINTS</button>
+        <button type="button" id="manual-btn" class="hud-btn">MANUAL</button>
         <button type="button" id="options-btn" class="hud-btn">OPTIONS</button>
         <button type="button" id="SaveButton" class="hud-btn">SAVE</button>
         <button type="button" id="LoadButton" class="hud-btn">LOAD</button>
@@ -112,11 +112,13 @@
         <div class="panel-header">
             <span class="panel-label">// COMMS_FEED</span>
         </div>
-        <div class="comms-tabs">
-            <button class="comms-tab active" id="tab-system">SYSTEMS<span class="tab-notif hidden" id="notif-system">●</span></button>
-            <button class="comms-tab" id="tab-kelpy">KELPY<span class="tab-notif hidden" id="notif-kelpy">●</span></button>
+        <div class="comms-body">
+            <div class="comms-rail">
+                <button class="comms-filter active" id="filter-system" title="Show or hide Systems messages">🛰<span class="tab-notif hidden" id="notif-system">●</span></button>
+                <button class="comms-filter active" id="filter-kelpy" title="Show or hide Kelpy messages">🪸<span class="tab-notif hidden" id="notif-kelpy">●</span></button>
+            </div>
+            <div id="event-log-entries"></div>
         </div>
-        <div id="event-log-entries"></div>
     </section>
 
     <!-- ROW 3: Daily objectives | Checklist -->

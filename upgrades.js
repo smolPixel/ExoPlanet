@@ -5,6 +5,7 @@
 import { RESOURCES } from './gamedata.js';
 import { hasMilestone } from './progression.js';
 import { getDiscovered } from './exploration.js';
+import { flashMissingResources } from './factories.js';
 
 export const DEFAULT_CONN_RATE = 2;
 
@@ -159,6 +160,7 @@ function _buyUpgrade(id) {
         for (const [k, amt] of levelDef.cost) {
             if (!d[k] || d[k].quantity < amt) {
                 _pushMessage?.(`⚠ Cannot afford ${upg.label} L${level + 1} — need more ${k}.`, 'warning');
+                flashMissingResources(levelDef.cost.filter(([c, a]) => !d[c] || d[c].quantity < a).map(([c]) => c));
                 return;
             }
         }

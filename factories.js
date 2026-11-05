@@ -37,7 +37,7 @@ function _buildDef(type, recipeId = null) {
             return { ...base,
                 inputs:  b.fuel ? [_port(b.fuel[0], b.fuel[1])] : [],
                 outputs: [_port('Energy', b.power)],
-                description: b.fuel ? `${b.fuel[0]} → ${b.power} Energy` : `${b.power} Energy, no fuel` };
+                description: b.powerByLevel ? `${b.fuel[0]} → ${b.power} Energy. Much better at higher levels` : b.fuel ? `${b.fuel[0]} → ${b.power} Energy` : `${b.power} Energy, no fuel` };
         case 'crafter': {
             const r = recipeId ? RECIPE_BY_ID[recipeId] : null;
             if (!r) return { ...base, description: b.description };
@@ -70,7 +70,7 @@ export const ROUTER_DEFS = {
     merger: {
         label: 'MERGER',
         icon: '⊕',
-        cost: [],
+        cost: [{ id: 'Iron Bars', qty: 15 }],
         inputs:  [
             { id: 'in_0', label: 'A', color: '#55ddbb', generic: true },
             { id: 'in_1', label: 'B', color: '#55ddbb', generic: true },
@@ -82,7 +82,7 @@ export const ROUTER_DEFS = {
     splitter: {
         label: 'SPLITTER',
         icon: '⊗',
-        cost: [],
+        cost: [{ id: 'Iron Bars', qty: 15 }],
         inputs:  [{ id: 'in', label: 'IN', color: '#55ddbb', generic: true }],
         outputs: [
             { id: 'out_0', label: 'A', color: '#55ddbb', generic: true },
@@ -137,23 +137,27 @@ function _updateRouterColors() {
 // ── Level scaling ─────────────────────────────────────────────
 const LEVEL_RATE_MULT     = [1, 1.5, 2, 3, 5];       // rate multiplier per level (index = level-1)
 const LEVEL_MAX_OUT_CONN  = [1, 2, 3, 4, 5];          // max outgoing connections per output port
-const PLACEMENT_COST_MULT = [1, 2, 5, 10, 20];        // placement cost multiplier per level
 
-// Cost to upgrade from level N → N+1  (index 0 = L1→L2)
-const UPGRADE_COSTS = [
-    [{ id: 'Iron Plates', qty: 60 },  { id: 'Screws', qty: 30 }],
-    [{ id: 'Iron Plates', qty: 150 }, { id: 'Screws', qty: 80 },  { id: 'Copper Spool', qty: 60 }],
-    [{ id: 'Iron Plates', qty: 200 }, { id: 'Copper Spool', qty: 150 }, { id: 'Steel', qty: 100 }],
-    [{ id: 'Steel', qty: 200 }, { id: 'Copper Spool', qty: 200 }, { id: 'Glass', qty: 100 }, { id: 'Silicon', qty: 100 }],
+// Upgrading from level N → N+1 costs the building's own base cost times
+// UPGRADE_MULT, plus a newer material for that tier (index 0 = L1→L2).
+const UPGRADE_MULT  = [2, 4, 8, 16];
+const UPGRADE_EXTRA = [
+    [{ id: 'Screws', qty: 30 }],
+    [{ id: 'Copper Spool', qty: 60 }],
+    [{ id: 'Steel', qty: 100 }],
+    [{ id: 'Silicon', qty: 100 }, { id: 'Glass', qty: 100 }],
 ];
 
-// Extra placement cost at each level: everything the upgrades up to that level
-// would have cost, so building high is never a shortcut.
-const LEVEL_PLACE_COST = [0, 1, 2, 3, 4].map(lvl => {
+function _mergeCosts(lists) {
     const total = {};
-    UPGRADE_COSTS.slice(0, lvl).flat().forEach(c => { total[c.id] = (total[c.id] || 0) + c.qty; });
+    lists.flat().forEach(c => { total[c.id] = (total[c.id] || 0) + c.qty; });
     return Object.entries(total).map(([id, qty]) => ({ id, qty }));
-});
+}
+
+function _upgradeCost(type, level) {
+    const base = _cost(BUILDINGS[type]?.cost || []).map(c => ({ ...c, qty: c.qty * UPGRADE_MULT[level - 1] }));
+    return _mergeCosts([base, UPGRADE_EXTRA[level - 1]]);
+}
 
 // ── Connection transfer rate (units per tick per pipe) ────────
 let connTransferRate = 2;   // keep in sync with DEFAULT_CONN_RATE in upgrades.js
@@ -193,6 +197,11 @@ let pendingPort = null;
 // Ghost-placement state — set when a node has been "picked up" via right-click
 // and is being dragged toward its drop point. { type, level, ghost }
 const _selected = new Set();   // node ids in the current box selection
+let _lastMouse  = { clientX: 0, clientY: 0 };
+let _simulating = false;       // offline catch-up: skip all per-tick DOM work
+let _gridStats  = { made: 0, used: 0 };
+let districts   = [];          // { id, name, x, y, w, h } in world space
+let _drawingDistrict = false;
 
 let _pendingPlacement  = null;
 let _suppressNextClick = false;
@@ -208,10 +217,11 @@ let _consumeDeposit = null;
 let _refundDeposit  = null;
 let _getDiscovered  = null;
 let _assignPlayer   = null;
+let _pushMessage    = null;
 
 // ── Init ─────────────────────────────────────────────────────
 
-export function init_factories({ allResources, tryProduce, getDeposits, consumeDeposit, refundDeposit, getDiscovered, assignPlayer }) {
+export function init_factories({ allResources, tryProduce, getDeposits, consumeDeposit, refundDeposit, getDiscovered, assignPlayer, pushMessage }) {
     _allResources   = allResources;
     _tryProduce     = tryProduce;
     _getDeposits    = getDeposits    || (() => ({}));
@@ -219,12 +229,14 @@ export function init_factories({ allResources, tryProduce, getDeposits, consumeD
     _refundDeposit  = refundDeposit  || (() => {});
     _getDiscovered  = getDiscovered  || (() => ({}));
     _assignPlayer   = assignPlayer   || null;
+    _pushMessage    = pushMessage    || null;
     _renderSidebar();
     _initSidebarResize();
     _initCanvas();
     _initZoomPan();
     _initGhostPlacement();
     _initBoxSelect();
+    _initCanvasTools();
     _renderInventoryBar();
 }
 
@@ -270,23 +282,18 @@ function _getLeveledDef(type, level, recipe = null) {
     if (ROUTER_DEFS[type]) return { ...ROUTER_DEFS[type] };
     const base  = _buildDef(type, recipe);
     if (!_isLeveled(type)) return { ...base, maxConns: 1 };
-    const mult  = LEVEL_RATE_MULT[level - 1]    || 1;
-    const cmult = PLACEMENT_COST_MULT[level - 1] || 1;
+    const mult  = LEVEL_RATE_MULT[level - 1] || 1;
+    const table = BUILDINGS[type]?.powerByLevel;
 
-    const inputs  = base.inputs.map(p  => ({ ...p, rate: Math.round((p.rate  || 1) * mult) }));
-    const outputs = base.outputs.map(p => ({ ...p, rate: Math.round((p.rate  || 1) * mult) }));
+    // Levels multiply throughput. The power draw stays the same.
+    const scale   = p => ({ ...p, rate: (p.rate || 1) * mult });
+    const inputs  = base.inputs.map(p => (p.id === 'energy' || table) ? p : scale(p));
+    const outputs = base.outputs.map(p => table ? { ...p, rate: table[level - 1] } : scale(p));
 
-    // Merge scaled base cost with the level's extra placement cost
-    const scaled  = base.cost.map(c => ({ ...c, qty: Math.max(1, Math.round(c.qty * cmult)) }));
-    const extra   = LEVEL_PLACE_COST[level - 1] || [];
-    const costMap = {};
-    scaled.forEach(c => { costMap[c.id] = { ...c }; });
-    extra.forEach(c => {
-        costMap[c.id] = costMap[c.id]
-            ? { ...costMap[c.id], qty: costMap[c.id].qty + c.qty }
-            : { ...c };
-    });
-    const cost = Object.values(costMap);
+    // Placing at a level costs the same as placing at L1 and upgrading to it
+    const upgrades = [];
+    for (let l = 1; l < level; l++) upgrades.push(_upgradeCost(type, l));
+    const cost = _mergeCosts([base.cost, ...upgrades]);
 
     return { ...base, inputs, outputs, cost, maxConns: LEVEL_MAX_OUT_CONN[level - 1] || 1 };
 }
@@ -350,9 +357,9 @@ function _sidebarTooltipHtml(type, level, missingIds = []) {
     const missingSet = new Set(missingIds);
     const place = def.cost.map(c => `<li${missingSet.has(c.id) ? ' class="tt-missing"' : ''}>${c.id} ×${c.qty}</li>`).join('') || '<li>FREE</li>';
     const mult  = LEVEL_RATE_MULT[level - 1] || 1;
-    const recipes = unlockedRecipesFor(type).map(r => `<li>${_recipeLabel(r)}</li>`).join('') || '<li>—</li>';
+    const recipes = unlockedRecipesFor(type).map(r => `<li>${_recipeLabel(r)} · ${r.energy ?? BUILDINGS[type].energy} energy/t</li>`).join('') || '<li>—</li>';
     return `<div class="tt-title">${def.label}</div><p class="tt-desc">${BUILDINGS[type].description}</p>` +
-           `<div class="tt-title">LEVEL</div><ul><li>L${level}/5 · rate ×${mult} · ${BUILDINGS[type].energy * mult} energy/t</li></ul>` +
+           `<div class="tt-title">LEVEL</div><ul><li>L${level}/5 · rate ×${mult} · power draw unchanged</li></ul>` +
            `<div class="tt-title">PLACEMENT COST</div><ul>${place}</ul>` +
            `<div class="tt-title">RECIPES (pick on node)</div><ul>${recipes}</ul>`;
 }
@@ -499,6 +506,7 @@ function _renderInventoryBar() {
                 _showTooltip(`<div class="tt-title">UPGRADE CAPACITY</div><ul>${costHtml}</ul>`, e);
                 clearTimeout(_placeFlashTimer);
                 _placeFlashTimer = setTimeout(_hideTooltip, 1500);
+                flashMissingResources(missing);
                 return;
             }
             _tryUpgradeCapacity(item.key);
@@ -565,6 +573,7 @@ class Buffer {
     // Returns true if at least `amount` of `key` is present.
     has(key, amount) { const e = this._q.find(e => e.key === key); return e ? e.amt >= amount : false; }
     amountOf(key) { return this._q.find(e => e.key === key)?.amt || 0; }
+    toBack(key) { const i = this._q.findIndex(e => e.key === key); if (i >= 0) this._q.push(...this._q.splice(i, 1)); }
     // Return all items (non-destructive snapshot).
     peek() { return this._q.filter(e => e.amt > 0); }
     isEmpty() { return this._q.length === 0; }
@@ -637,6 +646,7 @@ function _doConnectionTransfers() {
         if (!entry) return;
         const taken   = fromBuf.takeKey(entry.key, Math.min(connTransferRate, share - toBuf.amountOf(entry.key)));
         if (!taken) return;
+        fromBuf.toBack(entry.key);   // take turns, or a steady first resource blocks the rest forever
 
         const actual = toBuf.put(taken.key, taken.amount);
         if (actual < taken.amount) fromBuf.put(taken.key, taken.amount - actual); // put back remainder
@@ -674,6 +684,7 @@ function _fairShare(buf, wanted) {
 }
 
 function _flashConnection(connId) {
+    if (_simulating) return;
     const path = document.getElementById(`conn-${connId}`);
     if (!path) return;
     const color = path.dataset.baseColor || '#00ff88';
@@ -696,16 +707,21 @@ export function tickNodeGraph() {
     // Energy grid: generators run first and fill the pool, then consumers draw
     // from it. A factory that cannot get its full energy draw does not fire.
     const energyRes = d['Energy'];
-    const grid = { pool: energyRes ? energyRes.quantity : 0, cap: energyRes ? energyRes.capacity : 0 };
+    const grid = { pool: energyRes ? energyRes.quantity : 0, cap: energyRes ? energyRes.capacity : 0,
+                   made: 0, used: 0, starved: false };
     const isGen = n => BUILDINGS[n.type]?.kind === 'generator';
     const ordered = [...nodes.filter(isGen), ...nodes.filter(n => !isGen(n))];
 
     ordered.forEach(node => _tickNode(node, d, grid));
 
     if (energyRes) {
-        energyRes.quantity = Math.floor(Math.max(0, Math.min(energyRes.capacity, grid.pool)));
+        energyRes.quantity = Math.max(0, Math.min(energyRes.capacity, grid.pool));
         _updateResourceDisplay('Energy', energyRes.quantity, energyRes.capacity);
     }
+    // Demand outran supply while the grid was live: the breakers trip
+    if (grid.starved && grid.used > 0) _tripBreakers();
+    _gridStats = { made: grid.made, used: grid.used };
+    _updateGridReadout();
 
     // Refresh whatever tooltip is currently open (port buffer, milestone progress, ...)
     if (_hoveredTooltip) {
@@ -826,6 +842,7 @@ function _tickNode(node, d, grid) {
             if (!entry) continue;
             const taken  = inBuf.takeKey(entry.key, Math.min(connTransferRate, outBuf.capacity - outBuf.total));
             if (!taken) continue;
+            inBuf.toBack(entry.key);
             const actual = outBuf.put(taken.key, taken.amount);
             if (actual < taken.amount) inBuf.put(taken.key, taken.amount - actual);
             if (actual > 0) active = true;
@@ -876,17 +893,19 @@ function _tickNode(node, d, grid) {
         (node.bufs?.[out.id]?.total ?? BUF_CAP) < BUF_CAP
     );
     const hasPower = energyRate === 0 || grid.pool >= energyRate;
+    if (hasInputs && hasRoom && !hasPower) grid.starved = true;
     const gridFull = !!energyOut && grid.pool >= grid.cap;   // don't burn fuel into a full grid
 
     const canFire = hasInputs && hasRoom && hasPower && !gridFull;
     if (canFire) {
         grid.pool -= energyRate;
+        grid.used += energyRate;
         def.inputs.forEach(inp => {
             if (inp.id === 'energy') return;
             node.bufs[inp.id].takeKey(_resKey(inp.id), inp.rate || 1);
         });
         def.outputs.forEach(out => {
-            if (out.id === 'energy') grid.pool += out.rate || 1;
+            if (out.id === 'energy') { grid.pool += out.rate || 1; grid.made += out.rate || 1; }
             else node.bufs[out.id].put(_resKey(out.id), out.rate || 1);
         });
     }
@@ -920,6 +939,7 @@ function _resKey(portId) {
 }
 
 function _updateResourceDisplay(key, value, capacity) {
+    if (_simulating) return;
     const el = document.getElementById(key);
     if (!el) return;
     const v        = Math.round(value);
@@ -987,6 +1007,7 @@ function _makeRoutingBar() {
                 _showTooltip(`<div class="tt-title">PLACEMENT COST</div><ul>${costHtml}</ul>`, e);
                 clearTimeout(_placeFlashTimer);
                 _placeFlashTimer = setTimeout(_hideTooltip, 1500);
+                flashMissingResources(missing);
                 return;
             }
             _startGhostPlacement(type, 1);
@@ -1115,6 +1136,7 @@ function _renderSidebarItem(container, type) {
             _showTooltip(_sidebarTooltipHtml(type, lvl, missing), e);
             clearTimeout(_placeFlashTimer);
             _placeFlashTimer = setTimeout(_hideTooltip, 1500);
+            flashMissingResources(missing);
             return;
         }
         _startGhostPlacement(type, lvl, _defaultRecipe(type));
@@ -1171,7 +1193,6 @@ function _recenterView() {
         return;
     }
 
-    const PAD    = 40;
     const NODE_W = 180;
     const NODE_H = 150;
 
@@ -1183,13 +1204,18 @@ function _recenterView() {
         maxY = Math.max(maxY, n.y + NODE_H);
     });
 
+    _fitView(minX, minY, maxX, maxY);
+}
+
+function _fitView(minX, minY, maxX, maxY, pad = 40) {
+    const canvas = document.getElementById('factory-canvas');
     const rect  = canvas.getBoundingClientRect();
     const bboxW = maxX - minX;
     const bboxH = maxY - minY;
     vpZoom = Math.max(0.2, Math.min(
         1,
-        (rect.width  - PAD * 2) / bboxW,
-        (rect.height - PAD * 2) / bboxH
+        (rect.width  - pad * 2) / bboxW,
+        (rect.height - pad * 2) / bboxH
     ));
     vpX = rect.width  / 2 - (minX + bboxW / 2) * vpZoom;
     vpY = rect.height / 2 - (minY + bboxH / 2) * vpZoom;
@@ -1273,6 +1299,42 @@ export function init_canvas_cancel() {
     // kept for API compatibility — logic now inside _initZoomPan
 }
 
+// ── Paying for things ─────────────────────────────────────────
+
+function _missingCost(cost) {
+    return cost.filter(c => {
+        const res = _allResources?.dictionnary[c.id];
+        return !res || Math.min(res.quantity, res.capacity) < c.qty;
+    }).map(c => c.id);
+}
+
+function _payCost(cost) {
+    for (const c of cost) {
+        const res = _allResources.dictionnary[c.id];
+        res.quantity -= c.qty;
+        _updateResourceDisplay(c.id, res.quantity, res.capacity);
+    }
+}
+
+// Flash the inventory cells of the resources a purchase is short of.
+export function flashMissingResources(ids) {
+    ids.forEach(id => {
+        const cell = document.getElementById(`assign-${resSlug(id)}`);
+        if (!cell) return;
+        cell.classList.remove('inv-flash-red');
+        void cell.offsetWidth;   // restart the animation if it is still running
+        cell.classList.add('inv-flash-red');
+        setTimeout(() => cell.classList.remove('inv-flash-red'), 1300);
+    });
+}
+
+function _reportCantPay(html, missing) {
+    _showTooltip(html, _lastMouse);
+    clearTimeout(_placeFlashTimer);
+    _placeFlashTimer = setTimeout(_hideTooltip, 1500);
+    flashMissingResources(missing);
+}
+
 // ── Place node ────────────────────────────────────────────────
 
 // worldX/worldY: optional drop point in world space (used by ghost placement).
@@ -1285,25 +1347,26 @@ function _placeNode(type, level = 1, worldX = null, worldY = null, recipe = null
     // Milestones are unique
     if (_isMilestone(type) && (hasMilestone(type) || nodes.some(n => n.type === type))) return false;
 
-    for (const c of ldef.cost) {
-        const res = _allResources && _allResources.dictionnary[c.id];
-        if (!res || Math.min(res.quantity, res.capacity) < c.qty) return false;
+    const missing = _missingCost(ldef.cost);
+    if (missing.length) {
+        const html = BUILDINGS[type] ? _sidebarTooltipHtml(type, level, missing)
+            : `<div class="tt-title">PLACEMENT COST</div><ul>${ldef.cost.map(c => `<li${missing.includes(c.id) ? ' class="tt-missing"' : ''}>${c.id} ×${c.qty}</li>`).join('')}</ul>`;
+        _reportCantPay(html, missing);
+        return false;
     }
 
     // Check / consume deposit for raw resource nodes
     const depositKey = BUILDINGS[type]?.extracts;
     if (depositKey !== undefined) {
         const dep = _getDeposits();
-        if ((dep[depositKey] || 0) <= 0) return false;  // no deposits left
+        if ((dep[depositKey] || 0) <= 0) {
+            _reportCantPay(`<div class="tt-title">NO ${depositKey.toUpperCase()} DEPOSIT LEFT</div>`, []);
+            return false;
+        }
         _consumeDeposit(depositKey);
     }
-    for (const c of ldef.cost) {
-        const res = _allResources && _allResources.dictionnary[c.id];
-        if (res) {
-            res.quantity -= c.qty;
-            _updateResourceDisplay(c.id, res.quantity, res.capacity);
-        }
-    }
+
+    _payCost(ldef.cost);
 
     const canvas = document.getElementById('factory-canvas');
     const rect   = canvas.getBoundingClientRect();
@@ -1347,6 +1410,57 @@ function _startGhostPlacement(type, level, recipe = null) {
     document.body.classList.add('is-placing-copy');
 }
 
+// Copy every selected node and the pipes between them, as one drop.
+function _startGroupCopy(anchor) {
+    const members = nodes.filter(n => _selected.has(n.id) && !_isMilestone(n.type));
+    if (!members.length) return;
+    _cancelPlacement();
+    _cancelPending();
+    const ids = new Set(members.map(n => n.id));
+    const ghost = document.createElement('div');
+    ghost.className = 'factory-node factory-node-ghost';
+    ghost.innerHTML = `<div class="fn-header"><span class="fn-icon">⧉</span><span class="fn-label">${members.length} NODES</span></div>`;
+    document.body.appendChild(ghost);
+    _pendingPlacement = {
+        ghost,
+        group: members.map(n => ({ srcId: n.id, type: n.type, level: n.level || 1, recipe: n.recipe || null, dx: n.x - anchor.x, dy: n.y - anchor.y })),
+        conns: connections.filter(c => ids.has(c.fromNode) && ids.has(c.toNode)).map(c => ({ ...c })),
+    };
+    document.body.classList.add('is-placing-copy');
+}
+
+function _placeGroup(pending, worldX, worldY) {
+    const { group, conns } = pending;
+    const cost = _mergeCosts(group.map(g => _getLeveledDef(g.type, g.level, g.recipe).cost));
+    const missing = _missingCost(cost);
+    if (missing.length) {
+        const html = cost.map(c => `<li${missing.includes(c.id) ? ' class="tt-missing"' : ''}>${c.id} ×${c.qty}</li>`).join('');
+        _reportCantPay(`<div class="tt-title">GROUP COST</div><ul>${html}</ul>`, missing);
+        return false;
+    }
+    const wantDeposits = {};
+    group.forEach(g => { const k = BUILDINGS[g.type]?.extracts; if (k) wantDeposits[k] = (wantDeposits[k] || 0) + 1; });
+    const short = Object.entries(wantDeposits).filter(([k, n]) => (_getDeposits()[k] || 0) < n).map(([k]) => k);
+    if (short.length) {
+        _reportCantPay(`<div class="tt-title">NOT ENOUGH DEPOSITS</div><ul>${short.map(k => `<li class="tt-missing">${k}</li>`).join('')}</ul>`, []);
+        return false;
+    }
+    _payCost(cost);
+    Object.entries(wantDeposits).forEach(([k, n]) => { for (let i = 0; i < n; i++) _consumeDeposit(k); });
+    const idMap = {};
+    group.forEach(g => {
+        const node = { id: nextId++, type: g.type, level: g.level, x: worldX + g.dx, y: worldY + g.dy, active: false };
+        if (g.recipe) node.recipe = g.recipe;
+        nodes.push(node);
+        idMap[g.srcId] = node.id;
+        _renderNode(node);
+    });
+    conns.forEach(c => connections.push({ ...c, id: nextId++, fromNode: idMap[c.fromNode], toNode: idMap[c.toNode] }));
+    _redrawAllConnections();
+    _renderSidebar();
+    return true;
+}
+
 function _startNodeCopy(node) {
     if (_isMilestone(node.type)) return;
     _startGhostPlacement(node.type, node.level || 1, node.recipe || null);
@@ -1373,17 +1487,20 @@ function _initGhostPlacement() {
         const rect = canvas.getBoundingClientRect();
         const worldX = (e.clientX - rect.left - vpX) / vpZoom;
         const worldY = (e.clientY - rect.top  - vpY) / vpZoom;
+        if (_pendingPlacement.group) return;
         const clipConn = _findConnectionAt(worldX, worldY);
         if (clipConn) _updatePreviewClip(clipConn, worldX, worldY, null);
         else          _clearPreviewClip();
     });
+    document.addEventListener('mousemove', (e) => { _lastMouse = { clientX: e.clientX, clientY: e.clientY }; }, true);
 
     // Right-click: pick up a copy of the clicked node, or cancel an active pickup
     canvas.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         const nodeEl = e.target.closest('.factory-node:not(.factory-node-ghost)');
         const node   = nodeEl ? nodes.find(n => n.id === Number(nodeEl.id.slice(5))) : null;
-        if (node) _startNodeCopy(node);
+        if (node && _selected.has(node.id) && _selected.size > 1) _startGroupCopy(node);
+        else if (node) _startNodeCopy(node);
         else      _cancelPlacement();
     });
 
@@ -1400,6 +1517,11 @@ function _initGhostPlacement() {
         _suppressNextClick = true;
         const worldX = (e.clientX - rect.left - vpX) / vpZoom;
         const worldY = (e.clientY - rect.top  - vpY) / vpZoom;
+        _lastMouse = { clientX: e.clientX, clientY: e.clientY };
+        if (_pendingPlacement.group) {
+            if (_placeGroup(_pendingPlacement, worldX, worldY)) _cancelPlacement();
+            return;
+        }
         const clipConn = _findConnectionAt(worldX, worldY);
         if (_placeNode(_pendingPlacement.type, _pendingPlacement.level, worldX, worldY, _pendingPlacement.recipe)) {
             if (clipConn) _clipConnectionThroughNode(clipConn, nodes[nodes.length - 1], worldX, worldY);
@@ -1593,16 +1715,20 @@ export function upgradeRandomNode() {
     return `${label} → L${node.level}`;
 }
 
-function _upgradeNode(nodeId) {
+function _upgradeNode(nodeId, e) {
     const node = nodes.find(n => n.id === nodeId);
     if (!node || (node.level || 1) >= 5) return;
 
     const level = node.level || 1;
-    const costs = UPGRADE_COSTS[level - 1];
+    const costs = _upgradeCost(node.type, level);
     const d     = _allResources.dictionnary;
 
-    for (const c of costs) {
-        if (!d[c.id] || d[c.id].quantity < c.qty) return;
+    const missing = _missingCost(costs);
+    if (missing.length) {
+        const html = costs.map(c => `<li${missing.includes(c.id) ? ' class="tt-missing"' : ''}>${c.id} ×${c.qty}</li>`).join('');
+        _showTooltip(`<div class="tt-title">UPGRADE TO L${level + 1}</div><ul>${html}</ul>`, e);
+        flashMissingResources(missing);
+        return;
     }
     for (const c of costs) {
         d[c.id].quantity -= c.qty;
@@ -1610,6 +1736,8 @@ function _upgradeNode(nodeId) {
     }
 
     node.level = level + 1;
+    _sidebarLevel[node.type] = node.level;   // new default for this building until changed
+    _renderSidebar();
 
     const el = document.getElementById(`node-${node.id}`);
     if (el) el.remove();
@@ -1691,17 +1819,17 @@ function _renderNode(node) {
 
         upgradeBtn.addEventListener('click', (e) => {
             e.stopPropagation();
-            _upgradeNode(node.id);
+            _upgradeNode(node.id, e);
         });
         upgradeBtn.addEventListener('mouseenter', (e) => {
             e.stopPropagation();
-            const costs    = UPGRADE_COSTS[level - 1];
+            const costs    = _upgradeCost(node.type, level);
             const nextMult = LEVEL_RATE_MULT[level];
             const costHtml = costs.map(c => `<li>${c.id} ×${c.qty}</li>`).join('');
             _showTooltip(
                 `<div class="tt-title">UPGRADE TO L${level + 1}</div><ul>${costHtml}</ul>` +
                 `<div class="tt-title">EFFECT</div><ul>` +
-                `<li>rate ×${nextMult} (was ×${LEVEL_RATE_MULT[level - 1]})</li>` +
+                `<li>rate ×${nextMult} (was ×${LEVEL_RATE_MULT[level - 1]}), same power draw</li>` +
                 `<li>≤${LEVEL_MAX_OUT_CONN[level]} out/port (was ≤${LEVEL_MAX_OUT_CONN[level - 1]})</li>` +
                 `</ul>`,
                 e
@@ -1723,8 +1851,7 @@ function _renderNode(node) {
     });
     header.querySelector('.fn-power')?.addEventListener('click', (e) => {
         e.stopPropagation();
-        node.off = !node.off;
-        el.classList.toggle('factory-node-off', node.off);
+        _setNodeOff(node, !node.off);
     });
     if (ROUTER_DEFS[node.type]) {
         const routerTip = () => `<div class="tt-title">${baseDef.label}</div><p class="tt-desc">${baseDef.description}</p>`;
@@ -1975,6 +2102,7 @@ function _removeTempLine() {
 
 function _deleteNode(nodeId) {
     _selected.delete(nodeId);
+    _updateSelectionBar();
     const node = nodes.find(n => n.id === nodeId);
     const depositKey = node ? BUILDINGS[node.type]?.extracts : undefined;
 
@@ -2005,6 +2133,7 @@ function _deleteConnection(connId, skipRedraw = false) {
 // ── Node active state ─────────────────────────────────────────
 
 function _setNodeActive(nodeId, active, reason = '') {
+    if (_simulating) return;
     const dot = document.getElementById(`node-status-${nodeId}`);
     if (!dot) return;
     dot.className = `fn-status ${active ? 'fn-status-active' : 'fn-status-inactive'}${reason === 'NO POWER' ? ' fn-status-nopower' : ''}`;
@@ -2064,6 +2193,189 @@ function _makeDraggable(el, node) {
 function _clearSelection() {
     _selected.forEach(id => document.getElementById(`node-${id}`)?.classList.remove('fn-selected'));
     _selected.clear();
+    _updateSelectionBar();
+}
+
+// ── On/off ────────────────────────────────────────────────────
+
+function _setNodeOff(node, off) {
+    if (!_canSwitchOff(node.type)) return;
+    node.off = off;
+    if (!off) delete node._tripped;
+    document.getElementById(`node-${node.id}`)?.classList.toggle('factory-node-off', off);
+    _updateGridReadout();
+}
+
+// Out of power: everything that draws power shuts down until restarted by hand.
+// Generators keep burning so the grid can recover.
+function _tripBreakers() {
+    let count = 0;
+    nodes.forEach(n => {
+        if (n.off || !_canSwitchOff(n.type) || ROUTER_DEFS[n.type]) return;
+        if (BUILDINGS[n.type].kind === 'generator') return;
+        n._tripped = true;
+        _setNodeOff(n, true);
+        n._tripped = true;
+        count++;
+    });
+    if (count) _pushMessage?.(`⚡ BLACKOUT — demand outran the grid. ${count} machine${count > 1 ? 's' : ''} shut down. Build up power, then RESTART.`, 'warning');
+}
+
+function _restartTripped() {
+    nodes.filter(n => n._tripped).forEach(n => _setNodeOff(n, false));
+}
+
+function _updateGridReadout() {
+    if (_simulating) return;
+    const el = document.getElementById('grid-readout');
+    if (!el) return;
+    const tripped = nodes.filter(n => n._tripped).length;
+    const net = _gridStats.made - _gridStats.used;
+    el.className = `fn-grid-readout${net < 0 ? ' fn-grid-negative' : ''}`;
+    el.textContent = `⚡ MAKING ${+_gridStats.made.toFixed(1)} · USING ${+_gridStats.used.toFixed(1)} /t`;
+    const btn = document.getElementById('grid-restart');
+    if (btn) {
+        btn.classList.toggle('hidden', tripped === 0);
+        btn.textContent = `⏻ RESTART ${tripped} MACHINE${tripped > 1 ? 'S' : ''}`;
+    }
+}
+
+// ── Canvas tools: grid readout, selection bar, districts ──────
+
+function _initCanvasTools() {
+    const canvas = document.getElementById('factory-canvas');
+    if (!canvas) return;
+
+    const tools = document.createElement('div');
+    tools.className = 'fn-canvas-tools';
+    tools.innerHTML =
+        `<div id="grid-readout" class="fn-grid-readout"></div>` +
+        `<button id="grid-restart" class="hud-btn fn-grid-restart hidden"></button>` +
+        `<button id="district-draw" class="hud-btn">▭ DRAW DISTRICT</button>`;
+    canvas.appendChild(tools);
+    tools.querySelector('#grid-restart').addEventListener('click', _restartTripped);
+    tools.querySelector('#district-draw').addEventListener('click', () => _setDrawingDistrict(!_drawingDistrict));
+
+    const bar = document.createElement('div');
+    bar.id = 'fn-selection-bar';
+    bar.className = 'fn-selection-bar hidden';
+    canvas.appendChild(bar);
+
+    const dbar = document.createElement('div');
+    dbar.id = 'fn-district-bar';
+    dbar.className = 'fn-district-bar';
+    canvas.appendChild(dbar);
+    _updateGridReadout();
+}
+
+function _updateSelectionBar() {
+    const bar = document.getElementById('fn-selection-bar');
+    if (!bar) return;
+    bar.classList.toggle('hidden', _selected.size === 0);
+    if (!_selected.size) return;
+    bar.innerHTML =
+        `<span>${_selected.size} SELECTED · right-click one to copy</span>` +
+        `<button class="hud-btn" data-act="off">⏻ OFF</button>` +
+        `<button class="hud-btn" data-act="on">⏻ ON</button>`;
+    bar.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+        nodes.filter(n => _selected.has(n.id)).forEach(n => _setNodeOff(n, b.dataset.act === 'off'));
+    }));
+}
+
+function _setDrawingDistrict(on) {
+    _drawingDistrict = on;
+    document.getElementById('district-draw')?.classList.toggle('active', on);
+    document.getElementById('factory-canvas')?.classList.toggle('is-drawing-district', on);
+}
+
+function _finishDistrict(x, y, w, h) {
+    _setDrawingDistrict(false);
+    _askDistrictName(`DISTRICT ${districts.length + 1}`, (name) => {
+        districts.push({ id: nextId++, name, x, y, w, h });
+        _renderDistricts();
+    });
+}
+
+function _askDistrictName(initial, done) {
+    const overlay = document.createElement('div');
+    overlay.className = 'popup-overlay';
+    overlay.innerHTML =
+        `<div class="popup-box"><div class="popup-label">// NAME THIS DISTRICT</div>` +
+        `<input type="text" class="fn-district-name" maxlength="30" autocomplete="off"/>` +
+        `<button class="hud-btn popup-close">OK</button></div>`;
+    document.body.appendChild(overlay);
+    const input = overlay.querySelector('input');
+    input.value = initial;
+    input.focus();
+    input.select();
+    const finish = () => { const v = input.value.trim(); overlay.remove(); if (v) done(v); };
+    overlay.querySelector('button').addEventListener('click', finish);
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') finish();
+        if (e.key === 'Escape') overlay.remove();
+    });
+}
+
+function _renderDistricts() {
+    const world = document.getElementById('factory-world');
+    const bar   = document.getElementById('fn-district-bar');
+    if (!world || !bar) return;
+    world.querySelectorAll('.fn-district').forEach(el => el.remove());
+    bar.innerHTML = '';
+    districts.forEach(dist => {
+        const el = document.createElement('div');
+        el.className = 'fn-district';
+        el.style.cssText = `left:${dist.x}px;top:${dist.y}px;width:${dist.w}px;height:${dist.h}px`;
+        const label = document.createElement('div');
+        label.className = 'fn-district-label';
+        label.textContent = dist.name;
+        label.title = 'Drag to move the district and everything in it';
+        el.appendChild(label);
+        world.appendChild(el);
+        _makeDistrictDraggable(label, el, dist);
+
+        const chip = document.createElement('div');
+        chip.className = 'fn-district-chip';
+        chip.title = 'Click to zoom · double-click to rename';
+        const name = document.createElement('span');
+        name.textContent = dist.name;
+        const del = document.createElement('button');
+        del.textContent = '✕';
+        del.addEventListener('click', (e) => {
+            e.stopPropagation();
+            districts = districts.filter(x => x !== dist);
+            _renderDistricts();
+        });
+        chip.appendChild(name);
+        chip.appendChild(del);
+        chip.addEventListener('click', () => _fitView(dist.x, dist.y, dist.x + dist.w, dist.y + dist.h));
+        chip.addEventListener('dblclick', () => _askDistrictName(dist.name, (n) => { dist.name = n; _renderDistricts(); }));
+        bar.appendChild(chip);
+    });
+}
+
+function _makeDistrictDraggable(label, el, dist) {
+    label.addEventListener('mousedown', (e) => {
+        if (spaceHeld || e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const startX = e.clientX, startY = e.clientY, ox = dist.x, oy = dist.y;
+        const inside = nodes.filter(n => n.x >= dist.x && n.x <= dist.x + dist.w && n.y >= dist.y && n.y <= dist.y + dist.h)
+            .map(n => ({ n, x: n.x, y: n.y, el: document.getElementById(`node-${n.id}`) }));
+        const move = (m) => {
+            const dx = (m.clientX - startX) / vpZoom, dy = (m.clientY - startY) / vpZoom;
+            dist.x = ox + dx; dist.y = oy + dy;
+            el.style.left = dist.x + 'px'; el.style.top = dist.y + 'px';
+            inside.forEach(g => {
+                g.n.x = g.x + dx; g.n.y = g.y + dy;
+                if (g.el) { g.el.style.left = g.n.x + 'px'; g.el.style.top = g.n.y + 'px'; }
+            });
+            _redrawAllConnections();
+        };
+        const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); };
+        document.addEventListener('mousemove', move);
+        document.addEventListener('mouseup', up);
+    });
 }
 
 function _initBoxSelect() {
@@ -2080,7 +2392,7 @@ function _initBoxSelect() {
         const r = canvas.getBoundingClientRect();
         startX = e.clientX - r.left; startY = e.clientY - r.top;
         box = document.createElement('div');
-        box.className = 'fn-select-box';
+        box.className = `fn-select-box${_drawingDistrict ? ' fn-select-box-district' : ''}`;
         canvas.appendChild(box);
         e.preventDefault();
     });
@@ -2104,6 +2416,7 @@ function _initBoxSelect() {
         box.remove();
         box = null;
         if (x2 - x1 < 4 && y2 - y1 < 4) return;
+        if (_drawingDistrict) { _finishDistrict(x1, y1, x2 - x1, y2 - y1); return; }
         nodes.forEach(n => {
             const el = document.getElementById(`node-${n.id}`);
             if (!el) return;
@@ -2112,9 +2425,14 @@ function _initBoxSelect() {
                 el.classList.add('fn-selected');
             }
         });
+        _updateSelectionBar();
     });
 
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') _clearSelection(); });
+    document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        _clearSelection();
+        _setDrawingDistrict(false);
+    });
 }
 
 // ── Reset ─────────────────────────────────────────────────────
@@ -2135,6 +2453,12 @@ export function resetFactory() {
     nodes       = [];
     connections = [];
     nextId      = 1;
+    districts   = [];
+    _selected.clear();
+    _updateSelectionBar();
+    _renderDistricts();
+    _gridStats = { made: 0, used: 0 };
+    _updateGridReadout();
 
     // Reset sidebar levels to 1
     Object.keys(_sidebarLevel).forEach(k => { _sidebarLevel[k] = 1; });
@@ -2148,7 +2472,7 @@ export function resetFactory() {
 // ── Save / Load ───────────────────────────────────────────────
 
 export function save_factories() {
-    return { nodes, connections, nextId, vpX, vpY, vpZoom };
+    return { nodes, connections, nextId, vpX, vpY, vpZoom, districts, sidebarLevel: { ..._sidebarLevel } };
 }
 
 export function load_factories(data) {
@@ -2174,5 +2498,27 @@ export function load_factories(data) {
     (data.connections || []).filter(c => ids.has(c.fromNode) && ids.has(c.toNode))
         .forEach(c => { connections.push(c); _drawConnection(c); });
     _updateRouterColors();
+    districts = data.districts || [];
+    Object.assign(_sidebarLevel, data.sidebarLevel || {});
+    _renderDistricts();
     _renderSidebar();
+    _updateGridReadout();
+}
+// ── Offline catch-up ──────────────────────────────────────────
+
+// Runs tick callbacks with per-tick DOM work switched off. Stops at the time budget
+// so a long absence can't freeze the page; returns how many ticks actually ran.
+export function runSimulated(ticks, tickFn, budgetMs = 2500) {
+    _simulating = true;
+    const start = performance.now();
+    let done = 0;
+    try {
+        for (; done < ticks; done++) {
+            if (done % 200 === 0 && performance.now() - start > budgetMs) break;
+            tickFn();
+        }
+    } finally {
+        _simulating = false;
+    }
+    return done;
 }

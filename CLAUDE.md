@@ -28,15 +28,17 @@ This is a browser-based idle/RPG game. `ressources.js` is the single entry point
 ### Data flow
 
 - **Resources** (`AllRessources.dictionnary`, built from `RESOURCES`) are the base stockpile. Clicking an inventory cell assigns the character to it: discovered `manual` resources are gathered for free, anything else with an unlocked recipe is crafted by hand from stockpile inputs (`Physical` units per tick). The factory graph automates the same work.
-- **Factory graph**: an INVENTORY node bridges the stockpile and pipes. Generators tick first and fill the energy pool; consumers only fire if they get their full energy draw. Extractors consume one deposit each when placed.
+- **Factory graph**: an INVENTORY node bridges the stockpile and pipes. Generators tick first and fill the energy pool; consumers only fire if they get their full energy draw. If demand outruns the grid while it's live, `_tripBreakers` shuts every power-drawing machine down until restarted by hand (generators keep running). Levels multiply throughput, not power draw. Extractors consume one deposit each when placed.
 - **Crafter nodes** pick their recipe on the node. Smelter makes bars (ore and alloys), Transformer converts one material into another (bars into parts, organics, minerals), Assembler combines parts into finished items. Changing recipe flushes buffers back to the stockpile and removes the node's pipes.
 - **Milestone nodes** (`kind: 'milestone'`) accumulate their `needs`, then disappear and call `completeMilestone()`, which advances the phase.
-- **Unlocks** are phase-based: a building / recipe with `unlock: n` is available once `getPhase() >= n`. Long-range comm (phase 2) reveals the whole tree in BLUEPRINTS; Exoarmor still needs the SuperProcessor to be built.
+- **Unlocks** are phase-based: a building / recipe with `unlock: n` is available once `getPhase() >= n`. Long-range comm (phase 2) reveals the whole tree in the MANUAL; Exoarmor still needs the SuperProcessor to be built.
 - **Shared buffers** (Inventory OUT, routers) reserve a fair share per wanted resource (`_fairShare`, `_wantedByConn`) so one blocked material can't starve the others. Don't remove this: it fixes a real deadlock.
 - **Balance is by flow math**, not locks: deposits are finite, so rate only grows with node levels, and power (recipe `energy`, burner `power`) is the main constraint. Changing a rate, draw or milestone size moves the phase times.
 - **Capacity upgrades** follow `capacityCost(capLevel)` in `gamedata.js`: exponential, pulling in newer materials.
-- **Exploration** drains stamina; Physical lowers drain, Mental raises discovery, Environmental lowers encounters. Zones have no gate except physical tech (comm for far zones, Water Filter, Exoarmor). Fainting, or being chased with no stamina left, without KP-7 = death → `_wipeGameState({ resetStats: true })`, which keeps daily goals, the task list and options. KP-7 always rescues.
+- **Exploration** drains stamina; Physical lowers drain, Mental raises discovery, Environmental lowers encounters. Every zone can be walked into from the start, even hidden ones (shown as `???` until visited or comm). The only hard gate is physical tech (`requires`, the canyon's Exoarmor). `dry` zones drain stamina far faster without a Water Filter. Fainting, or being chased with no stamina left, without KP-7 = death → `_wipeGameState({ resetStats: true })`, which keeps daily goals, the task list and options. KP-7 always rescues.
 - **Character stats** are driven by daily goal completions (`increaseStat`/`decreaseStat`) and decay on `DAILY RESET`.
+- **Offline progress**: on page load, `_catchUpOffline` runs the factory for the time away (`savedAt`, up to 12h, within a time budget) via `runSimulated`, which skips per-tick DOM work.
+- **Canvas tools** (`factories.js`): box select with group move, copy and on/off; districts (named world rectangles, saved with the factories).
 - **Save/load** serialises all state to `localStorage` key `"save"` with `version: SAVE_VERSION`. A save with a different version keeps only goals, tasks, stats and options, and starts a fresh colony.
 
 ### Event log (Comms Feed)
@@ -48,7 +50,7 @@ pushMessage(text, type, channel)
 kelpy(text, type)   // progression.js — queued, one Kelpy line every ~2s
 ```
 
-Two separate log arrays (`systemLog` / `kelpyLog`) back the two tabs. The active tab is `activeCommTab`. Sending to an inactive tab shows the amber `●` notification badge.
+One feed (`eventLog`), read top to bottom, with a channel icon on each line. The rail on its left toggles channels (`commFilter`); a message to a hidden channel shows the amber `●` badge.
 
 ### Adding content
 

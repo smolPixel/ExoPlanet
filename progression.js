@@ -2,7 +2,7 @@
 //  PROGRESSION — phases, milestones, Kelpy story beats, achievements
 // ============================================================
 
-import { BUILDINGS, RECIPES } from './gamedata.js';
+import { BUILDINGS, RECIPES, RESOURCES } from './gamedata.js';
 
 let _pushMessage = null;
 let _onChange    = null;   // called whenever unlocks change (re-render sidebar, map, inventory)
@@ -34,7 +34,7 @@ const PHASES = [
         label:     'PHASE 2',
         objective: 'Build the SuperProcessor module',
         entry: [
-            'Uplink restored. Orbital imagery and the old colony archive are coming through: the whole map, and the whole construction tree. Check BLUEPRINTS.',
+            'Uplink restored. Orbital imagery and the old colony archive are coming through: the whole map, and the whole construction tree. Check the MANUAL.',
             'North: sand dunes. West: a burned forest, and beyond it… structures. A village? There is gold in the hills nearby.',
             'The forest is far from drinkable water: you\'ll need a WATER FILTER (sand + charcoal). And weapons — Landos on the ground, Beelos in the air. A sword and a crossbow.',
             'Goal: a SuperProcessor module for my core, built from SuperComputers. I need it to run the Exoarmor\'s servo control. Silicon and gold, and a lot of power: think wind turbines.',
@@ -93,7 +93,7 @@ export function kelpy(text, type = 'story') { _kelpySay([text], type); }
 export function init_progression(pushMessageFn, onChangeFn) {
     _pushMessage = pushMessageFn;
     _onChange    = onChangeFn;
-    _initBlueprintsButton();
+    _initManualButton();
 }
 
 // ── Queries ───────────────────────────────────────────────────
@@ -186,36 +186,57 @@ export function init_phase_overlay() {
     _updatePhaseOverlay();
 }
 
-// ── Blueprints popup ──────────────────────────────────────────
+// ── Manual popup ──────────────────────────────────────────
 
-function _initBlueprintsButton() {
-    document.getElementById('blueprints-btn')?.addEventListener('click', _openBlueprints);
+function _initManualButton() {
+    document.getElementById('manual-btn')?.addEventListener('click', _openManual);
 }
 
 function _fmtList(list) { return list.map(([k, q]) => `${q > 1 ? q + '× ' : ''}${k}`).join(' + '); }
 
-function _openBlueprints() {
+function _energyOf(r) { return r.energy ?? BUILDINGS[r.building].energy; }
+
+function _openManual() {
     const overlay = document.createElement('div');
     overlay.className = 'popup-overlay';
     overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
 
-    const groups = [
-        ['transformer', 'TRANSFORMER'], ['smelter', 'SMELTER'], ['assembler', 'ASSEMBLER'],
-    ];
-    let html = `<div class="popup-label">// BLUEPRINTS — ${PHASES[_phase].label}</div><div class="bp-body">`;
-    groups.forEach(([b, label]) => {
+    const locked = `<div class="bp-row bp-locked">??? — LOCKED</div>`;
+    let html = `<div class="popup-label">// MANUAL — ${PHASES[_phase].label}</div><div class="bp-body">`;
+
+    html += `<div class="bp-group"><div class="bp-group-title">HOW POWER WORKS</div>` +
+        `<div class="bp-note">Generators fill the grid, machines draw from it. Only Extractors and Production machines use power: Inventories, Mergers and Splitters are free to run. Levels raise a machine's speed, not its power draw. If demand outruns the grid, every machine shuts down until you restart it. The readout on the factory canvas shows what you make and use per tick.</div></div>`;
+
+    [['smelter', 'SMELTER'], ['transformer', 'TRANSFORMER'], ['assembler', 'ASSEMBLER']].forEach(([b, label]) => {
         html += `<div class="bp-group"><div class="bp-group-title">${BUILDINGS[b].icon} ${label}</div>`;
         RECIPES.filter(r => r.building === b).forEach(r => {
             html += isRecipeUnlocked(r)
-                ? `<div class="bp-row"><span>${_fmtList(r.inputs)}</span><span class="bp-arrow">→</span><span class="bp-out">${_fmtList(r.outputs)}</span></div>`
-                : `<div class="bp-row bp-locked">??? — LOCKED</div>`;
+                ? `<div class="bp-row"><span>${_fmtList(r.inputs)}</span><span class="bp-arrow">→</span><span class="bp-out">${_fmtList(r.outputs)}</span><span class="bp-dim">${_energyOf(r)} energy/t</span></div>`
+                : locked;
         });
+        if (b === 'transformer') html += `<div class="bp-note">Biomass → Methane + Ammonia keeps running when one output is full: the excess of the full one is vented, so you can ignore Ammonia.</div>`;
         html += `</div>`;
     });
+
+    html += `<div class="bp-group"><div class="bp-group-title">♨ POWER</div>`;
+    Object.values(BUILDINGS).filter(d => d.kind === 'generator').forEach(d => {
+        if (!isUnlocked(d.unlock) && _phase < 2) { html += locked; return; }
+        const out = d.powerByLevel ? d.powerByLevel.join(' / ') + ' energy by level' : `${d.power} energy/t`;
+        html += `<div class="bp-row"><span>${d.icon} ${d.label}</span><span class="bp-arrow">←</span><span>${d.fuel ? d.fuel[0] : 'no fuel'}</span><span class="bp-dim">${out}</span></div>`;
+    });
+    html += `</div>`;
+
+    html += `<div class="bp-group"><div class="bp-group-title">⛏ EXTRACTION</div>`;
+    Object.values(BUILDINGS).filter(d => d.kind === 'extractor').forEach(d => {
+        if (!isUnlocked(d.unlock) && _phase < 2) { html += locked; return; }
+        html += `<div class="bp-row"><span>${d.icon} ${d.label}</span><span class="bp-arrow">→</span><span class="bp-out">${d.rate}× ${d.extracts}</span><span class="bp-dim">${d.energy} energy/t</span></div>`;
+    });
+    html += `</div>`;
+
     html += `<div class="bp-group"><div class="bp-group-title">★ MILESTONES</div>`;
     Object.entries(BUILDINGS).filter(([, d]) => d.kind === 'milestone').forEach(([id, d]) => {
         // Long-range comm reveals the whole tree, even what can't be built yet
-        if (!isUnlocked(d.unlock) && _phase < 2) { html += `<div class="bp-row bp-locked">??? — LOCKED</div>`; return; }
+        if (!isUnlocked(d.unlock) && _phase < 2) { html += locked; return; }
         const later = isUnlocked(d.unlock) ? '' : '<span class="bp-dim">NEEDS SUPERPROCESSOR</span>';
         html += `<div class="bp-row${_milestones[id] ? ' bp-done' : ''}"><span>${d.icon} ${d.label}</span><span class="bp-arrow">←</span><span>${_fmtList(d.needs)}</span>${_milestones[id] ? '<span class="bp-check">✓</span>' : later}</div>`;
     });

@@ -1,17 +1,17 @@
 import { character } from "./character.js";
 import { daily, set_goals, Goals } from "./goals.js";
-import { init_factories, init_canvas_cancel, tickNodeGraph, save_factories, load_factories, upgradeRandomNode, setConnTransferRate, resetFactory, refreshDeposits } from "./factories.js";
+import { init_factories, init_canvas_cancel, tickNodeGraph, save_factories, load_factories, upgradeRandomNode, setConnTransferRate, resetFactory, refreshDeposits, runSimulated } from "./factories.js";
 import { init_upgrades, save_upgrades, load_upgrades, reset_upgrades } from "./upgrades.js";
 import { init_options, save_dyn_settings, load_dyn_settings } from "./options.js";
 import { handRecipesFor, init_progression, init_phase_overlay, fire_phase_entry, save_progression, load_progression, reset_progression, devSetPhase, getPhase, kelpy, showStoryOverlay } from "./progression.js";
-import { init_exploration, tickExploration, openExploreModal, onAssignmentChanged, describeExpedition, getDeposits, getDiscovered, consumeDeposit, refundDeposit, addDeposit, save_exploration, load_exploration, reset_exploration, updateVitals, devSetStamina } from "./exploration.js";
+import { init_exploration, tickExploration, openExploreModal, onAssignmentChanged, describeExpedition, getDeposits, getDiscovered, consumeDeposit, refundDeposit, addDeposit, recallExpedition, save_exploration, load_exploration, reset_exploration, updateVitals, devSetStamina } from "./exploration.js";
 import { RESOURCES, BALANCE, resSlug } from "./gamedata.js";
 
 var player = new character();
 
 // Bumped when the game content changes incompatibly. Older saves keep only
 // the player's real-life data (goals, task list, stats, options).
-const SAVE_VERSION = 4;
+const SAVE_VERSION = 5;
 
 // ── Resources ─────────────────────────────────────────────────
 
@@ -38,10 +38,10 @@ var all_goals     = new Goals(dicoGoals);
 
 // ── Event Log ─────────────────────────────────────────────────
 
-const MAX_LOG = 40;
-let systemLog = [];
-let kelpyLog  = [];
-let activeCommTab = 'system';
+const MAX_LOG = 200;
+const COMM_CHANNELS = { system: { icon: '🛰', label: 'SYSTEMS' }, kelpy: { icon: '🪸', label: 'KELPY' } };
+let eventLog = [];                                   // one feed: { text, type, time, channel }
+let commFilter = { system: true, kelpy: true };      // channels currently shown
 
 // ── Shared production helper ───────────────────────────────────
 // outputs / inputs: [[resourceKey, amount], ...]
@@ -56,23 +56,19 @@ export function tryProduce(outputs, inputs) {
         const usable = d[key] ? Math.min(d[key].quantity, d[key].capacity) : 0;
         if (usable < amt) return false;
     }
-    for (const [key, amt] of inputs)  d[key].quantity = Math.floor(d[key].quantity - amt);
-    for (const [key, amt] of outputs) d[key].quantity = Math.min(Math.floor(d[key].quantity + amt), d[key].capacity);
+    for (const [key, amt] of inputs)  d[key].quantity -= amt;
+    for (const [key, amt] of outputs) d[key].quantity = Math.min(d[key].quantity + amt, d[key].capacity);
     return true;
 }
 
 export function pushMessage(text, type = 'info', channel = 'system') {
     // type: 'info' | 'milestone' | 'warning' | 'story'
     // channel: 'system' | 'kelpy'
-    const entry = { text, type, time: new Date().toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' }) };
-    const log = channel === 'kelpy' ? kelpyLog : systemLog;
-    log.push(entry);
-    if (log.length > MAX_LOG) log.shift();
+    const entry = { text, type, channel, time: new Date().toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' }) };
+    eventLog.push(entry);
+    if (eventLog.length > MAX_LOG) eventLog.shift();
 
-    if (channel !== activeCommTab) {
-        document.getElementById(`notif-${channel}`)?.classList.remove('hidden');
-    }
-    document.getElementById(`tab-${channel}`)?.classList.add('tab-flashing');
+    if (!commFilter[channel]) document.getElementById(`notif-${channel}`)?.classList.remove('hidden');
     _renderEventLog();
 }
 
@@ -82,26 +78,27 @@ function _renderEventLog(forceBottom = false) {
     const container = document.getElementById('event-log-entries');
     if (!container) return;
     const pinned = forceBottom || container.scrollHeight - container.scrollTop - container.clientHeight < 30;
-    const log = activeCommTab === 'kelpy' ? kelpyLog : systemLog;
+    const seen = container.childElementCount;
     container.innerHTML = '';
-    log.forEach(entry => {
+    const shown = eventLog.filter(entry => commFilter[entry.channel]);
+    shown.forEach((entry, i) => {
         const row = document.createElement('div');
-        row.className = `log-entry log-${entry.type}`;
-        row.innerHTML = `<span class="log-time">${entry.time}</span><span class="log-text">${entry.text}</span>`;
+        // Only the newest line animates in, so old lines don't flicker on every message
+        row.className = `log-entry log-${entry.type} log-${entry.channel}${i < seen ? ' log-old' : ''}`;
+        row.innerHTML = `<span class="log-channel" title="${COMM_CHANNELS[entry.channel].label}">${COMM_CHANNELS[entry.channel].icon}</span><span class="log-time">${entry.time}</span><span class="log-text">${entry.text}</span>`;
         container.appendChild(row);
     });
     if (pinned) container.scrollTop = container.scrollHeight;
 }
 
-function _initCommsTabs() {
-    ['system', 'kelpy'].forEach(ch => {
-        document.getElementById(`tab-${ch}`)?.addEventListener('click', () => {
-            activeCommTab = ch;
-            document.querySelectorAll('.comms-tab').forEach(t => t.classList.remove('active'));
-            const tabEl = document.getElementById(`tab-${ch}`);
-            tabEl?.classList.add('active');
-            tabEl?.classList.remove('tab-flashing');
-            document.getElementById(`notif-${ch}`)?.classList.add('hidden');
+function _initCommsFilters() {
+    const syncBtn = (ch) => document.getElementById(`filter-${ch}`)?.classList.toggle('active', commFilter[ch]);
+    Object.keys(COMM_CHANNELS).forEach(ch => {
+        syncBtn(ch);
+        document.getElementById(`filter-${ch}`)?.addEventListener('click', () => {
+            commFilter[ch] = !commFilter[ch];
+            syncBtn(ch);
+            if (commFilter[ch]) document.getElementById(`notif-${ch}`)?.classList.add('hidden');
             _renderEventLog(true);
         });
     });
@@ -329,6 +326,7 @@ function toggleRest() {
 }
 
 function updateResource(id, value, capacity) {
+    if (_offlineRun) return;
     const el = document.getElementById(id);
     if (!el) return;
     const v        = Math.round(value);
@@ -414,15 +412,16 @@ class ExoPlanet {
             upgrades:    save_upgrades(),
             progression: save_progression(),
             exploration: save_exploration(),
-            systemLog,
-            kelpyLog,
+            savedAt:     Date.now(),
+            eventLog,
+            commFilter,
             milestones:  _milestones,
             checklist,
             checklistNextId,
             dynSettings: save_dyn_settings(),
         }));
     }
-    LoadGame() {
+    LoadGame({ catchUp = false } = {}) {
         const raw = localStorage.getItem("save");
         if (!raw) return;
         const s = JSON.parse(raw);
@@ -460,18 +459,63 @@ class ExoPlanet {
         load_exploration(s.exploration);
         if (s.factories)  load_factories(s.factories);
         if (s.upgrades)   load_upgrades(s.upgrades);
-        if (s.systemLog)  systemLog = s.systemLog;
-        if (s.kelpyLog)   kelpyLog  = s.kelpyLog;
+        if (s.eventLog)   eventLog  = s.eventLog;
+        if (s.commFilter) Object.assign(commFilter, s.commFilter);
         _renderEventLog(true);
         for (const [name, res] of Object.entries(all_resources.dictionnary)) {
             updateResource(name, res.quantity, res.capacity);
         }
         if (s.milestones) Object.assign(_milestones, s.milestones);
         _refreshAll();
+        if (catchUp && s.savedAt) _catchUpOffline(Date.now() - s.savedAt);
     }
 }
 
 var exo_planet = new ExoPlanet(player, all_resources, all_goals);
+
+// ── Offline progress ──────────────────────────────────────────
+// On page load, run the factory for the time the game was closed (1 tick per
+// second, up to OFFLINE_MAX_S), then show what was gained.
+
+const OFFLINE_MIN_S = 60;
+const OFFLINE_MAX_S = 12 * 3600;
+let _offlineRun = false;
+
+function _fmtDuration(s) {
+    const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+    return h ? `${h}h ${m}m` : `${m}m`;
+}
+
+function _catchUpOffline(awayMs) {
+    const away = Math.floor(awayMs / 1000);
+    if (away < OFFLINE_MIN_S) return;
+    recallExpedition();
+
+    const before = Object.fromEntries(Object.entries(all_resources.dictionnary).map(([k, r]) => [k, r.quantity]));
+    const wanted = Math.min(away, OFFLINE_MAX_S);
+    _offlineRun = true;
+    const done = runSimulated(wanted, () => {
+        for (const res of Object.values(all_resources.dictionnary)) TickResource(res);
+        tickNodeGraph();
+        tickExploration();
+    });
+    _offlineRun = false;
+
+    for (const [name, res] of Object.entries(all_resources.dictionnary)) updateResource(name, res.quantity, res.capacity);
+    _refreshAll();
+    updateVitals();
+
+    const gains = Object.entries(all_resources.dictionnary)
+        .map(([k, r]) => [k, Math.round(r.quantity - before[k])])
+        .filter(([k, n]) => n !== 0 && k !== 'Energy')
+        .sort((a, b) => b[1] - a[1]);
+    const list = gains.length
+        ? gains.map(([k, n]) => `<div>${n > 0 ? '+' : ''}${n} ${k}</div>`).join('')
+        : 'Nothing changed in the stockpile.';
+    const capped = done < away ? `<br><span class="story-dim">Only the first ${_fmtDuration(done)} were counted.</span>` : '';
+    pushMessage(`While you were away (${_fmtDuration(away)}), the colony kept running.`, 'info');
+    showStoryOverlay('WHILE YOU WERE AWAY', `Gone for ${_fmtDuration(away)}.${capped}<br><br>${list}`, 'BACK TO WORK');
+}
 
 // ── Wipe / death ──────────────────────────────────────────────
 
@@ -490,8 +534,7 @@ function _wipeGameState({ resetStats = false } = {}) {
         updateResource(name, res.quantity, res.capacity);
     }
     Object.keys(_milestones).forEach(k => { _milestones[k] = false; });
-    systemLog = [];
-    kelpyLog  = [];
+    eventLog = [];
     _renderEventLog();
     _bootMessages();
 }
@@ -741,21 +784,21 @@ window.onload = () => {
         onDepositsChanged: _refreshAll, onDeath: _onDeath,
     });
     init_factories({
-        allResources: all_resources, tryProduce, getDeposits, consumeDeposit, refundDeposit, getDiscovered, assignPlayer,
+        allResources: all_resources, tryProduce, getDeposits, consumeDeposit, refundDeposit, getDiscovered, assignPlayer, pushMessage,
     });
     init_upgrades(all_resources, upgradeRandomNode, pushMessage, setConnTransferRate);
     init_phase_overlay();
-    exo_planet.LoadGame();
+    exo_planet.LoadGame({ catchUp: true });
     set_goals(dicoGoals, player);
     addEventListeners();
     init_canvas_cancel();
     _initChecklist();
-    _initCommsTabs();
+    _initCommsFilters();
     _initDevConsole();
     init_options(_getSaveJSON, _loadSaveJSON);
     updateVitals();
     // Boot messages — only on a brand-new game (a wipe pushes its own)
-    if (systemLog.length === 0 && kelpyLog.length === 0) _bootMessages();
+    if (eventLog.length === 0) _bootMessages();
 };
 
 let _tickInterval = setInterval(TickEverything, 1000);

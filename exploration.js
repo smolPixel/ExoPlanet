@@ -23,6 +23,7 @@ let discovered = {};   // resKey → true
 let zoneFound  = {};   // zoneId → { resKey: cumulative found }
 let zoneTicks  = {};   // zoneId → ticks spent surveying (lore / final zones)
 let zoneLore   = {};   // zoneId → lore entries revealed
+let zoneVisited = {};  // zoneId → true once the character has been there
 
 // Current expedition: { zone, travelLeft, foodTicks, warned }
 let _exp = null;
@@ -47,6 +48,7 @@ function _resetState() {
     zoneFound  = { inner_plateau: { ...B.startDeposits } };
     zoneTicks  = {};
     zoneLore   = {};
+    zoneVisited = {};
     _exp       = null;
     _hints     = {};
 }
@@ -100,16 +102,20 @@ function _take(key, n = 1) {
 function _statFactor(stat, k) { return 1 + Math.max(0, (_player?.[stat] || 1) - 1) * k; }
 function _hint(id, text) { if (_hints[id]) return; _hints[id] = true; kelpy(text, 'info'); }
 
+// Every zone can be walked into. A hidden one shows as "???" until visited or
+// revealed by long-range comm; only physical tech (the canyon) can turn you back.
+function _zoneBlocked(z) {
+    const req = z.requires || {};
+    return !(req.milestones || []).every(hasMilestone) || !(req.items || []).every(_hasItem);
+}
+
 export function zoneStatus(zoneId) {
     const z = ZONES[zoneId];
     if (!z) return { visible: false, available: false };
-    const visible = getPhase() >= z.visibleFrom;
-    if (!visible) return { visible: false, available: false };
+    const visible = getPhase() >= z.visibleFrom || !!zoneVisited[zoneId];
+    if (!visible) return { visible: false, available: true };
     if (z.final && zoneTicks[zoneId] >= z.surveyTicks) return { visible: true, available: false, reason: 'CROSSED' };
-    const req = z.requires || {};
-    const okMilestones = (req.milestones || []).every(hasMilestone);
-    const okItems      = (req.items || []).every(_hasItem);
-    if (!okMilestones || !okItems) return { visible: true, available: false, reason: z.gateText || 'LOCKED' };
+    if (_zoneBlocked(z)) return { visible: true, available: false, reason: z.gateText || 'LOCKED' };
     return { visible: true, available: true };
 }
 
@@ -129,7 +135,8 @@ function _travelTicks(zone) {
 export function describeExpedition() {
     if (!_exp) return null;
     const z = ZONES[_exp.zone];
-    return _exp.travelLeft > 0 ? `TRAVELLING → ${z.name} (${_exp.travelLeft}s)` : `EXPLORING ${z.name}`;
+    const name = zoneStatus(_exp.zone).visible ? z.name : '???';
+    return _exp.travelLeft > 0 ? `TRAVELLING → ${name} (${_exp.travelLeft}s)` : `EXPLORING ${name}`;
 }
 
 // ── Expeditions ───────────────────────────────────────────────
@@ -138,8 +145,9 @@ function _startExpedition(zoneId) {
     const z = ZONES[zoneId];
     if (!zoneStatus(zoneId).available) return;
     _exp = { zone: zoneId, travelLeft: _travelTicks(z), foodTicks: 0, warned: false };
+    if (_exp.travelLeft === 0) zoneVisited[zoneId] = true;
     _setAssignment?.('explore');
-    _pushMessage?.(`Heading out to ${z.name}.`, 'info');
+    _pushMessage?.(zoneStatus(zoneId).visible ? `Heading out to ${z.name}.` : 'Heading out into the unknown.', 'info');
     if (!hasMilestone('robot_helper')) {
         if (z.distance > 0) _hint('p0_far', `⚠ ${z.name} is far, and things hunt out there. Without KP-7, if you collapse or get run down when you're spent, you die and the colony dies with you.`);
         else                _hint('p0_explore', 'Remember: without KP-7, fainting out there is fatal. Come home to REST in time.');
@@ -203,6 +211,15 @@ export function tickExploration() {
     updateVitals();
 }
 
+function _arrive(zoneId, z) {
+    zoneVisited[zoneId] = true;
+    _pushMessage?.(`Arrived at ${z.name}.`, 'info');
+    if (_zoneBlocked(z)) {
+        _pushMessage?.(`⚠ ${z.name}: ${z.gateText}. You turn back.`, 'warning');
+        _endExpedition(null);
+    }
+}
+
 function _tickExpedition() {
     const zoneId = _exp.zone;
     const z      = ZONES[zoneId];
@@ -210,6 +227,10 @@ function _tickExpedition() {
 
     // Stamina drain
     let drain = B.drainBase * z.difficulty * (1 + B.drainPerDistance * z.distance);
+    if (z.dry && !_hasItem('Water Filter')) {
+        drain *= B.dryDrainMult;
+        _hint('dry', '⚠ There is no drinkable water out here. Your stamina is falling fast. A WATER FILTER would fix that.');
+    }
     drain /= _statFactor('physical', B.physicalDrainFactor);
     if (hasFood) drain *= B.foodDrainMult;
     stamina = Math.max(0, stamina - drain);
@@ -232,7 +253,7 @@ function _tickExpedition() {
     if (stamina <= 0) { _faint(); return; }
 
     if (_exp.travelLeft > 0) {
-        if (--_exp.travelLeft === 0) _pushMessage?.(`Arrived at ${z.name}.`, 'info');
+        if (--_exp.travelLeft === 0) _arrive(zoneId, z);
         _refreshModalIfOpen();
         return;
     }
@@ -306,6 +327,11 @@ export function updateVitals() {
     set('bar-mentalhealth', 'val-mentalhealth', mentalHealth);
 }
 
+// Coming back after being away: nobody explores while the game is closed.
+export function recallExpedition() {
+    if (_exp) _endExpedition('rest');
+}
+
 export function devSetStamina(v) { stamina = Math.max(0, Math.min(100, v)); updateVitals(); }
 
 // ── Map modal (placeholder) ───────────────────────────────────
@@ -340,7 +366,21 @@ function _renderMap() {
         const teaser = TEASER_TILES.find(t => t.pos[0] * 3 + t.pos[1] === i);
         const status = cell ? zoneStatus(cell.id) : null;
 
-        if (!cell || !status.visible) {
+        if (cell && !status.visible) {
+            tile.classList.add('map-tile-available', 'map-tile-hidden');
+            if (_exp?.zone === cell.id) tile.classList.add('map-tile-active');
+            tile.innerHTML = `<span class="map-tile-unknown">???</span>` +
+                `<span class="map-tile-pct">${_exp?.zone === cell.id ? 'TRAVELLING' : 'UNCHARTED · ⚠ HIGH RISK'}</span>`;
+            tile.addEventListener('click', () => {
+                if (_exp?.zone === cell.id) _endExpedition(null);
+                else _startExpedition(cell.id);
+                _closeExploreModal();
+            });
+            grid.appendChild(tile);
+            return;
+        }
+
+        if (!cell) {
             tile.classList.add('map-tile-locked');
             tile.style.setProperty('--map-img', 'none');
             tile.innerHTML = `<span class="map-tile-unknown">???</span>` +
@@ -357,7 +397,7 @@ function _renderMap() {
 
         const label = active
             ? (_exp.travelLeft > 0 ? `TRAVELLING ${_exp.travelLeft}s` : 'EXPLORING')
-            : (status.available ? (!hasMilestone('robot_helper') && z.distance > 0 ? '⚠ NO RESCUE — HIGH RISK' : 'AVAILABLE') : status.reason);
+            : (status.available ? (!hasMilestone('robot_helper') && z.distance > 0 ? '⚠ NO RESCUE — HIGH RISK' : z.dry && !_hasItem('Water Filter') ? '⚠ NO DRINKABLE WATER' : 'AVAILABLE') : status.reason);
         const pct   = _surveyPct(id);
         const danger = z.encounter && getPhase() >= z.encounter.minPhase && z.encounter.rate >= 0.003 ? ' · ⚠ HOSTILES' : '';
         const unit  = z.final ? 'CROSSED' : 'SURVEYED';
@@ -390,7 +430,7 @@ function _initExploreModal() {
 // ── Save / Load ───────────────────────────────────────────────
 
 export function save_exploration() {
-    return { stamina, mentalHealth, deposits, discovered, zoneFound, zoneTicks, zoneLore, exp: _exp, hints: _hints };
+    return { stamina, mentalHealth, deposits, discovered, zoneFound, zoneTicks, zoneLore, zoneVisited, exp: _exp, hints: _hints };
 }
 
 export function load_exploration(data) {
@@ -402,6 +442,7 @@ export function load_exploration(data) {
     if (data.zoneFound)  zoneFound  = data.zoneFound;
     if (data.zoneTicks)  zoneTicks  = data.zoneTicks;
     if (data.zoneLore)   zoneLore   = data.zoneLore;
+    if (data.zoneVisited) zoneVisited = data.zoneVisited;
     if (data.hints)      _hints     = data.hints;
     _exp = data.exp && ZONES[data.exp.zone] ? data.exp : null;
     updateVitals();
