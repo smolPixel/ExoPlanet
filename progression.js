@@ -2,7 +2,7 @@
 //  PROGRESSION — phases, milestones, Kelpy story beats, achievements
 // ============================================================
 
-import { BUILDINGS, RECIPES, RESOURCES } from './gamedata.js';
+import { BUILDINGS, RECIPES, RESOURCES, KELPY_TIERS, BALANCE } from './gamedata.js';
 
 let _pushMessage = null;
 let _onChange    = null;   // called whenever unlocks change (re-render sidebar, map, inventory)
@@ -18,16 +18,18 @@ const PHASES = [
             'First priority: a KP-7 robot helper. It needs copper spools, iron plates and screws. Place its frame on the factory grid and pipe the parts in.',
             '⚠ A warning: right now, if you faint out there, no one is coming to get you. Watch your STAMINA and come back to REST before it runs out.',
             'Tip: click anything in the stockpile to work on it by hand. ⚡ ENERGY cranks the generator, WOOD and IRON ORE are gathered, and IRON BARS are made from iron ore you already hold.',
+            'Power: a TRANSFORMER turns wood into biomass, a BIOMASS BURNER turns biomass into power. Every machine that is switched on draws power every tick, working or not.',
         ],
     },
     {
         label:     'PHASE 1',
         objective: 'Repair the long-range comm',
         entry: [
-            'KP-7 is online. If you collapse now, it will drag you home. The rest of the plateau is within reach.',
-            'The shoreline has seaweed and coral limestone. Seaweed makes PLA and Biomass in the Transformer. Limestone + charcoal + iron ore makes Steel in the Smelter — and steel smelting is power-hungry. Wood burners will not carry it.',
-            'Burn METHANE instead: seaweed to biomass, biomass to methane. Next goal: repair the long-range comm array. Copper spools, steel and PLA, in serious quantity. Deposits are finite, so raise machine levels.',
-            'Packaged food will make your expeditions last much longer. And keep an eye out — something lives out there.',
+            'KP-7 is online. If you collapse now, it will drag you home.',
+            'The comm array needs antennas, circuit boards and steel beams. Steel takes charcoal, limestone and iron bars, and it is hungry for power.',
+            'New power source: CHARCOAL. Three wood make one charcoal, but a charcoal burner gets twice the power out of that wood that biomass does. The burner needs steel beams, so the first steel has to come the hard way.',
+            'Seaweed is scarce on this plateau. An AGRI BOOSTER (limestone + ammonia) piped into a seaweed farm doubles its yield. Ammonia comes from turning biomass into methane; keep the methane, it will matter later.',
+            'Inventories are limited now. Feed the KELPY CORE to unlock more.',
         ],
     },
     {
@@ -36,17 +38,18 @@ const PHASES = [
         entry: [
             'Uplink restored. Orbital imagery and the old colony archive are coming through: the whole map, and the whole construction tree. Check the MANUAL.',
             'North: sand dunes. West: a burned forest, and beyond it… structures. A village? There is gold in the hills nearby.',
-            'The forest is far from drinkable water: you\'ll need a WATER FILTER (sand + charcoal). And weapons — Landos on the ground, Beelos in the air. A sword and a crossbow.',
-            'Goal: a SuperProcessor module for my core, built from SuperComputers. I need it to run the Exoarmor\'s servo control. Silicon and gold, and a lot of power: think wind turbines.',
+            'New power source: METHANE. One biomass gives four times what a biomass burner gets from it. You will need it: silicon and processors are slow and power-hungry.',
+            'Goal: a SuperProcessor module for my core, built from SuperComputers. Processors, circuit boards and glass. The forest is far from drinkable water, and Landos and Beelos roam out there: a WATER FILTER, a sword and a crossbow would help.',
         ],
     },
     {
-        label:     'FINALE',
+        label:     'PHASE 3',
         objective: 'Build the Exoarmor, then jump the east canyon',
         entry: [
             '…oh. Oh, that is much better. I can finally solve the servo control for the suit.',
-            'The EXOARMOR is cleared for construction. Steel, motors and copper spools. With it, you can jump the eastern canyon.',
-            'Whatever is on the other side, we have never seen it. Build the suit.',
+            'The EXOARMOR is cleared for construction: servos, armor plates, and SuperComputers. The servo line will want more power than all your burners together.',
+            'New power source: WIND. Turbines need a wind spot each. You may already have found some on the plateau. The best spots go first, so every extra turbine gives a bit less.',
+            'Whatever is on the other side of the canyon, we have never seen it. Build the suit.',
         ],
     },
     {
@@ -68,6 +71,7 @@ const ALPHA_DONE_PHASE   = 4;
 let _phase        = 0;
 const _milestones = {};        // id → true
 const _achievements = {};      // id → { label, time }
+let _kelpyTier    = 0;         // KELPY_TIERS fed so far
 
 // ── Kelpy message queue (lines trickle in like a chat) ───────
 
@@ -158,6 +162,19 @@ export function unlockAchievement(id, label) {
 }
 
 // Dev helper: jump straight to a phase, completing the milestones before it.
+// ── Kelpy core ────────────────────────────────────────────────
+
+export function getKelpyTier() { return _kelpyTier; }
+
+export function advanceKelpyTier() {
+    const tier = KELPY_TIERS[_kelpyTier];
+    if (!tier) return;
+    _kelpyTier++;
+    _pushMessage?.(`🪸 KELPY CORE tier ${_kelpyTier}/${KELPY_TIERS.length} — +${tier.inventories} Inventories.`, 'milestone');
+    kelpy(tier.line);
+    _onChange?.();
+}
+
 export function devSetPhase(p) {
     Object.entries(MILESTONE_ADVANCES).forEach(([id, adv]) => { if (adv <= p) _milestones[id] = true; });
     if (p >= ALPHA_DONE_PHASE) _milestones.exoarmor = true;
@@ -192,7 +209,10 @@ function _initManualButton() {
     document.getElementById('manual-btn')?.addEventListener('click', _openManual);
 }
 
-function _fmtList(list) { return list.map(([k, q]) => `${q > 1 ? q + '× ' : ''}${k}`).join(' + '); }
+// Resource names are clickable: the manual greys out every row that doesn't use or make it.
+function _res(k) { return `<span class="bp-res" data-res="${k}">${k}</span>`; }
+function _fmtList(list) { return list.map(([k, q]) => `${q > 1 ? q + '× ' : ''}${_res(k)}`).join(' + '); }
+function _rowRes(lists) { return lists.flat().map(([k]) => k).join('|'); }
 
 function _energyOf(r) { return r.energy ?? BUILDINGS[r.building].energy; }
 
@@ -202,16 +222,26 @@ function _openManual() {
     overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
 
     const locked = `<div class="bp-row bp-locked">??? — LOCKED</div>`;
-    let html = `<div class="popup-label">// MANUAL — ${PHASES[_phase].label}</div><div class="bp-body">`;
+    let html = `<div class="popup-label">// MANUAL — ${PHASES[_phase].label} · click a resource to filter</div><div class="bp-body">`;
+
+    const f = (k) => Math.round(BALANCE[k] * 100);
+    html += `<div class="bp-group"><div class="bp-group-title">CHARACTER STATS</div>` +
+        `<div class="bp-note">Stats rise when you tick off daily objectives and slowly fall on DAILY RESET.<br>` +
+        `<b>PHYSICAL</b> — work speed by hand (units per tick), slower stamina drain when exploring, harder hits in fights.<br>` +
+        `<b>MENTAL</b> — +${f('mentalFindFactor')}% chance per point to find deposits while exploring.<br>` +
+        `<b>SPIRITUAL</b> — +${f('spiritualFactor')}% mental HP recovery per point while resting, and fights shake you less.<br>` +
+        `<b>SOCIAL</b> — +${f('socialPerkFactor')}% per point to the chance that KP-7 helps out when you complete a daily objective.<br>` +
+        `<b>ENVIRONMENTAL</b> — encounters out in the wild are rarer, ${f('envEncounterFactor')}% per point.<br>` +
+        `<b>STAMINA</b> is your energy outside: exploring drains it, REST restores it. <b>MENTAL HP</b> drops in fights and when you faint, and low mental HP makes you worse at finding things.</div></div>`;
 
     html += `<div class="bp-group"><div class="bp-group-title">HOW POWER WORKS</div>` +
-        `<div class="bp-note">Generators fill the grid, machines draw from it. Only Extractors and Production machines use power: Inventories, Mergers and Splitters are free to run. Levels raise a machine's speed, not its power draw. If demand outruns the grid, every machine shuts down until you restart it. The readout on the factory canvas shows what you make and use per tick.</div></div>`;
+        `<div class="bp-note">Every tick, each switched-on generator with fuel burns it and adds its power (past the grid's capacity, the excess is lost). Each switched-on Extractor or Production machine draws its power, whether it is working or not: switch off what you don't need. Inventories, Mergers, Splitters and the Kelpy Core are free. If power was flowing and the grid can't cover the draw, every machine shuts down until you restart it. Levels raise a machine's speed, not its draw. Slow recipes (ticks shown) keep drawing for every tick they take. The readout on the factory canvas shows what you make and use this tick.</div></div>`;
 
     [['smelter', 'SMELTER'], ['transformer', 'TRANSFORMER'], ['assembler', 'ASSEMBLER']].forEach(([b, label]) => {
         html += `<div class="bp-group"><div class="bp-group-title">${BUILDINGS[b].icon} ${label}</div>`;
         RECIPES.filter(r => r.building === b).forEach(r => {
             html += isRecipeUnlocked(r)
-                ? `<div class="bp-row"><span>${_fmtList(r.inputs)}</span><span class="bp-arrow">→</span><span class="bp-out">${_fmtList(r.outputs)}</span><span class="bp-dim">${_energyOf(r)} energy/t</span></div>`
+                ? `<div class="bp-row" data-res="${_rowRes([r.inputs, r.outputs])}"><span>${_fmtList(r.inputs)}</span><span class="bp-arrow">→</span><span class="bp-out">${_fmtList(r.outputs)}</span><span class="bp-dim">${_energyOf(r)} energy/t${r.time > 1 ? ` · ${r.time} ticks` : ''}</span></div>`
                 : locked;
         });
         if (b === 'transformer') html += `<div class="bp-note">Biomass → Methane + Ammonia keeps running when one output is full: the excess of the full one is vented, so you can ignore Ammonia.</div>`;
@@ -221,15 +251,15 @@ function _openManual() {
     html += `<div class="bp-group"><div class="bp-group-title">♨ POWER</div>`;
     Object.values(BUILDINGS).filter(d => d.kind === 'generator').forEach(d => {
         if (!isUnlocked(d.unlock) && _phase < 2) { html += locked; return; }
-        const out = d.powerByLevel ? d.powerByLevel.join(' / ') + ' energy by level' : `${d.power} energy/t`;
-        html += `<div class="bp-row"><span>${d.icon} ${d.label}</span><span class="bp-arrow">←</span><span>${d.fuel ? d.fuel[0] : 'no fuel'}</span><span class="bp-dim">${out}</span></div>`;
+        const out = `${d.power} energy/t`;
+        html += `<div class="bp-row" data-res="${d.fuel ? d.fuel[0] : ''}"><span>${d.icon} ${d.label}</span><span class="bp-arrow">←</span><span>${d.fuel ? _res(d.fuel[0]) : d.site ? `a ${d.site}, each one ${Math.round(d.decay * 100)}% of the last` : 'no fuel'}</span><span class="bp-dim">${out}</span></div>`;
     });
     html += `</div>`;
 
     html += `<div class="bp-group"><div class="bp-group-title">⛏ EXTRACTION</div>`;
     Object.values(BUILDINGS).filter(d => d.kind === 'extractor').forEach(d => {
         if (!isUnlocked(d.unlock) && _phase < 2) { html += locked; return; }
-        html += `<div class="bp-row"><span>${d.icon} ${d.label}</span><span class="bp-arrow">→</span><span class="bp-out">${d.rate}× ${d.extracts}</span><span class="bp-dim">${d.energy} energy/t</span></div>`;
+        html += `<div class="bp-row" data-res="${d.extracts}${d.boost ? '|' + d.boost[0] : ''}"><span>${d.icon} ${d.label}</span><span class="bp-arrow">→</span><span class="bp-out">${d.rate}× ${_res(d.extracts)}${d.boost ? ` (×${d.boost[2]} with ${_res(d.boost[0])})` : ''}</span><span class="bp-dim">${d.energy} energy/t</span></div>`;
     });
     html += `</div>`;
 
@@ -238,7 +268,13 @@ function _openManual() {
         // Long-range comm reveals the whole tree, even what can't be built yet
         if (!isUnlocked(d.unlock) && _phase < 2) { html += locked; return; }
         const later = isUnlocked(d.unlock) ? '' : '<span class="bp-dim">NEEDS SUPERPROCESSOR</span>';
-        html += `<div class="bp-row${_milestones[id] ? ' bp-done' : ''}"><span>${d.icon} ${d.label}</span><span class="bp-arrow">←</span><span>${_fmtList(d.needs)}</span>${_milestones[id] ? '<span class="bp-check">✓</span>' : later}</div>`;
+        html += `<div class="bp-row${_milestones[id] ? ' bp-done' : ''}" data-res="${_rowRes([d.needs])}"><span>${d.icon} ${d.label}</span><span class="bp-arrow">←</span><span>${_fmtList(d.needs)}</span>${_milestones[id] ? '<span class="bp-check">✓</span>' : later}</div>`;
+    });
+    html += `</div>`;
+
+    html += `<div class="bp-group"><div class="bp-group-title">🪸 KELPY CORE — TIER ${_kelpyTier}/${KELPY_TIERS.length}</div>`;
+    KELPY_TIERS.forEach((t, i) => {
+        html += `<div class="bp-row${i < _kelpyTier ? ' bp-done' : ''}" data-res="${_rowRes([t.needs])}"><span>Tier ${i + 1}</span><span class="bp-arrow">←</span><span>${_fmtList(t.needs)}</span><span class="bp-dim">+${t.inventories} Inventories</span></div>`;
     });
     html += `</div>`;
 
@@ -258,6 +294,20 @@ function _openManual() {
     box.appendChild(close);
     overlay.appendChild(box);
     document.body.appendChild(overlay);
+
+    // Click a resource: grey out every row that neither uses nor makes it. Click again to clear.
+    let filter = null;
+    box.addEventListener('click', (e) => {
+        const res = e.target.closest('.bp-res')?.dataset.res;
+        if (!res) return;
+        filter = filter === res ? null : res;
+        box.querySelector('.popup-label').dataset.filter = filter || '';
+        box.querySelectorAll('.bp-row').forEach(row => {
+            const uses = (row.dataset.res || '').split('|');
+            row.classList.toggle('bp-filtered-out', !!filter && !uses.includes(filter));
+        });
+        box.querySelectorAll('.bp-res').forEach(el => el.classList.toggle('bp-res-active', el.dataset.res === filter));
+    });
 }
 
 // ── Story overlays ────────────────────────────────────────────
@@ -288,7 +338,7 @@ function _showAlphaComplete() {
 // ── Save / Load ───────────────────────────────────────────────
 
 export function save_progression() {
-    return { phase: _phase, milestones: { ..._milestones }, achievements: { ..._achievements } };
+    return { phase: _phase, milestones: { ..._milestones }, achievements: { ..._achievements }, kelpyTier: _kelpyTier };
 }
 
 export function load_progression(data) {
@@ -298,11 +348,13 @@ export function load_progression(data) {
     if (typeof data.phase === 'number') _phase = data.phase;
     if (data.milestones)   Object.assign(_milestones, data.milestones);
     if (data.achievements) Object.assign(_achievements, data.achievements);
+    _kelpyTier = data.kelpyTier || 0;
     _updatePhaseOverlay();
 }
 
 export function reset_progression() {
     _phase = 0;
+    _kelpyTier = 0;
     Object.keys(_milestones).forEach(k => delete _milestones[k]);
     Object.keys(_achievements).forEach(k => delete _achievements[k]);
     _kelpyQueue = [];

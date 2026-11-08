@@ -2,7 +2,7 @@
 //  UPGRADES  — buyable module chips rendered below inventory bar
 // ============================================================
 
-import { RESOURCES } from './gamedata.js';
+import { RESOURCES, BALANCE } from './gamedata.js';
 import { hasMilestone } from './progression.js';
 import { getDiscovered } from './exploration.js';
 import { flashMissingResources } from './factories.js';
@@ -13,6 +13,7 @@ let _allResources        = null;
 let _upgradeRandomNode   = null;
 let _pushMessage         = null;
 let _setConnTransferRate = null;
+let _player              = null;
 
 // ── Upgrade definitions ───────────────────────────────────────
 
@@ -24,9 +25,9 @@ export const UPGRADE_DEFS = {
         levels: [
             { cost: [['Iron Plates', 100], ['Screws', 60]],                     rate: 3 },
             { cost: [['Iron Plates', 200], ['Copper Spool', 150]],              rate: 5 },
-            { cost: [['Iron Plates', 200], ['Copper Spool', 200], ['Steel', 100]], rate: 8 },
-            { cost: [['Steel', 200], ['Copper Spool', 200], ['Glass', 100]],    rate: 12 },
-            { cost: [['Steel', 400], ['Silicon', 200], ['Motor', 60]],          rate: 20 },
+            { cost: [['Iron Plates', 200], ['Steel Beam', 100]],                rate: 8 },
+            { cost: [['Steel Beam', 200], ['Circuit Board', 80]],               rate: 12 },
+            { cost: [['Processor', 80], ['Glass', 150]],                        rate: 20 },
         ],
         description: 'Increases pipe bandwidth. Higher levels allow more resources to flow per connection per tick.',
     },
@@ -38,8 +39,9 @@ const _owned = { conduit: 0 };  // conduit = current level (0 = not purchased)
 
 // ── Init ─────────────────────────────────────────────────────
 
-export function init_upgrades(allResources, upgradeRandomNodeFn, pushMessageFn, setConnTransferRateFn) {
+export function init_upgrades(allResources, upgradeRandomNodeFn, pushMessageFn, setConnTransferRateFn, player) {
     _allResources        = allResources;
+    _player              = player;
     _upgradeRandomNode   = upgradeRandomNodeFn;
     _pushMessage         = pushMessageFn;
     _setConnTransferRate = setConnTransferRateFn;
@@ -201,7 +203,9 @@ function _buyUpgrade(id) {
 
 export function onTaskComplete() {
     if (!hasMilestone('robot_helper') || !_allResources) return;
-    if (Math.random() >= 0.1) return;           // 10% chance
+    // 10% chance, +socialPerkFactor per Social point above 1
+    const social = Math.max(0, (_player?.social_emotional || 1) - 1);
+    if (Math.random() >= 0.1 + BALANCE.socialPerkFactor * social) return;
 
     const roll = Math.random();
 

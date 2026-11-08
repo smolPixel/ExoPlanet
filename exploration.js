@@ -3,7 +3,7 @@
 //  The map UI here is a placeholder grid; zone data lives in gamedata.js.
 // ============================================================
 
-import { BALANCE as B, ZONES, TEASER_TILES, ENEMIES } from './gamedata.js';
+import { BALANCE as B, ZONES, TEASER_TILES, ENEMIES, SITES } from './gamedata.js';
 import { getPhase, hasMilestone, completeAlpha, unlockAchievement, kelpy } from './progression.js';
 
 let _player            = null;
@@ -35,10 +35,10 @@ const FIRST_FIND_HINTS = {
     'Copper Ore': 'Copper! Smelt it into copper bars, then a Transformer winds them into spools. KP-7\'s wiring needs them.',
     'Tin Ore':    'Tin ore. Copper + tin in the Smelter gives Bronze, and a Transformer turns bronze into screws.',
     'Seaweed':    'Seaweed beds. The Transformer can turn this into PLA or Biomass.',
-    'Limestone':  'Coral limestone. Smelt it with charcoal and iron ore to make Steel.',
+    'Limestone':  'Coral limestone. Smelt it with charcoal and iron bars to make Steel.',
     'Sand':       'Sand! Silicon, glass, and the water filter all start here.',
     'Charcoal':   'Natural charcoal, burned into the ground. We can pick it up directly here.',
-    'Gold':       'Gold. Motors and SuperComputers both need it.',
+    'Gold':       'Gold. Smelted into bars and drawn into wire, it ends up in every processor and motor.',
 };
 
 function _resetState() {
@@ -86,7 +86,8 @@ export function addDeposit(key, n = 1) {
 function _discover(key) {
     if (discovered[key]) return;
     discovered[key] = true;
-    if (FIRST_FIND_HINTS[key]) kelpy(FIRST_FIND_HINTS[key], 'info');
+    const hint = FIRST_FIND_HINTS[key] || SITES[key]?.hint;
+    if (hint) kelpy(hint, 'info');
 }
 
 // ── Helpers ───────────────────────────────────────────────────
@@ -178,21 +179,53 @@ function _faint() {
     _onDeath?.(z.name);
 }
 
+// A short fight, told RPG-style in one feed entry. Physical sets your hit chance
+// and damage, the matching weapon adds a lot (and may break), Spiritual softens
+// the mental toll. Losing — or running out of rounds — chases you home to rest.
 function _encounter(zone) {
     const keys  = zone.enemies || Object.keys(ENEMIES);
     const enemy = ENEMIES[keys[Math.floor(Math.random() * keys.length)]];
-    if (_hasItem(enemy.counter)) {
-        const line = enemy.battle[Math.floor(Math.random() * enemy.battle.length)];
-        _pushMessage?.(`⚔ ${line}`, 'info');
-        return;
+    const roll  = ([lo, hi]) => lo + Math.floor(Math.random() * (hi - lo + 1));
+    const armed = _hasItem(enemy.counter);
+    const phys  = Math.max(0, (_player?.physical || 1) - 1);
+    const hitChance = Math.min(0.9, B.playerHitChance + B.physicalHitFactor * phys);
+
+    let hp = enemy.hp;
+    const log = [enemy.opener];
+    for (let round = 0; round < B.fightRounds && hp > 0 && stamina > 0; round++) {
+        if (Math.random() < hitChance) {
+            const dmg = roll(B.fistDamage) + Math.floor(phys) + (armed ? roll(B.weaponDamage) : 0);
+            hp -= dmg;
+            log.push(`You hit for ${dmg}${armed ? ` with the ${enemy.counter.toLowerCase()}` : ''}.`);
+        } else {
+            log.push('You miss.');
+        }
+        if (hp <= 0) break;
+        if (Math.random() < enemy.hit) {
+            const dmg = roll(enemy.damage);
+            stamina = Math.max(0, stamina - dmg);
+            log.push(`${enemy.name} hits for ${dmg}.`);
+        } else {
+            log.push(`${enemy.name} misses.`);
+        }
     }
-    stamina      = Math.max(0, stamina - B.chaseStamina);
-    mentalHealth = Math.max(0, mentalHealth - B.chaseMental);
-    _pushMessage?.(`⚠ A ${enemy.name} chased you out of ${zone.name}!`, 'warning');
+    const won = hp <= 0;
+    log.push(won ? `The ${enemy.name} flees.` : `You break off and run.`);
+
+    mentalHealth = Math.max(0, mentalHealth - B.fightMental / _statFactor('spiritual', B.spiritualFactor));
+    let broke = false;
+    if (armed && Math.random() < B.weaponBreakChance) { _take(enemy.counter); broke = true; }
+    if (broke) log.push(`Your ${enemy.counter.toLowerCase()} breaks.`);
+    _pushMessage?.(`⚔ ${log.join(' ')}`, won ? 'info' : 'warning');
+
     if (stamina <= 0) { _faint(); return; }   // run down with nothing left
-    if (getPhase() < 2) _hint(`chase_${enemy.name}`, `That was a ${enemy.name}. Nothing we can build yet will stop one — when it charges, run.`);
-    else                _hint(`chase2_${enemy.name}`, `A ${enemy.counter.toUpperCase()} would deal with ${enemy.name}s. The Assembler can make one.`);
-    _endExpedition(null);
+    if (won) return;
+    _pushMessage?.(`⚠ Chased out of ${zone.name}. Heading home to rest.`, 'warning');
+    if (!armed) {
+        if (getPhase() < 2) _hint(`chase_${enemy.name}`, `That was a ${enemy.name}. Nothing we can build yet will stop one. When it charges, run.`);
+        else                _hint(`chase2_${enemy.name}`, `A ${enemy.counter.toUpperCase()} would deal with ${enemy.name}s. The Assembler can make one.`);
+    }
+    _endExpedition('rest');
 }
 
 // ── Tick ──────────────────────────────────────────────────────
@@ -202,7 +235,7 @@ export function tickExploration() {
 
     if (a === 'rest') {
         stamina      = Math.min(100, stamina      + B.restStamina);
-        mentalHealth = Math.min(100, mentalHealth + B.restMental);
+        mentalHealth = Math.min(100, mentalHealth + B.restMental * _statFactor('spiritual', B.spiritualFactor));
     }
 
     if (a === 'explore' && _exp) _tickExpedition();
@@ -273,7 +306,9 @@ function _tickExpedition() {
         zf[key] = (zf[key] || 0) + 1;
         deposits[key] = (deposits[key] || 0) + 1;
         _discover(key);
-        _pushMessage?.(`⛏ ${key} deposit found in ${z.name} (${deposits[key]} available)`, 'milestone');
+        _pushMessage?.(SITES[key]
+            ? `${SITES[key].icon} ${key} found in ${z.name} (${deposits[key]} free)`
+            : `⛏ ${key} deposit found in ${z.name} (${deposits[key]} available)`, 'milestone');
         changed = true;
     }
 

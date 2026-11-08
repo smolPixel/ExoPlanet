@@ -6,8 +6,8 @@
 //  - Node levels 1-5 (sidebar arrows + in-place [+] upgrade)
 // ============================================================
 
-import { BUILDINGS, RECIPES, RECIPE_BY_ID, RESOURCES, resSlug, capacityCost } from './gamedata.js';
-import { isBuildingUnlocked, unlockedRecipesFor, handRecipesFor, hasMilestone, completeMilestone, isRecipeUnlocked } from './progression.js';
+import { BUILDINGS, RECIPES, RECIPE_BY_ID, RESOURCES, KELPY_TIERS, resSlug, capacityCost } from './gamedata.js';
+import { isBuildingUnlocked, unlockedRecipesFor, handRecipesFor, hasMilestone, completeMilestone, isRecipeUnlocked, getKelpyTier, advanceKelpyTier } from './progression.js';
 
 // ── Node definitions (built from gamedata BUILDINGS / RECIPES) ─
 // Crafter nodes (transformer / smelter / assembler) get their ports from the
@@ -16,34 +16,38 @@ import { isBuildingUnlocked, unlockedRecipesFor, handRecipesFor, hasMilestone, c
 const RES_BY_SLUG = Object.fromEntries(RESOURCES.map(r => [resSlug(r.key), r.key]));
 const RES_BY_KEY  = Object.fromEntries(RESOURCES.map(r => [r.key, r]));
 
-function _port(key, rate) {
-    return { id: resSlug(key), label: key.toUpperCase(), color: RES_BY_KEY[key]?.color || '#55ddbb', rate };
+// period: ticks per craft. The port moves `per` units every `period` ticks,
+// i.e. rate = per / period per tick.
+function _port(key, per, period = 1) {
+    return { id: resSlug(key), label: key.toUpperCase(), color: RES_BY_KEY[key]?.color || '#55ddbb', rate: per / period, per, period };
 }
 function _cost(list) { return list.map(([id, qty]) => ({ id, qty })); }
-function _fmtFlow(list) { return list.map(([k, q]) => `${q > 1 ? q + ' ' : ''}${k}`).join(' + '); }
-function _recipeLabel(r) { return `${_fmtFlow(r.inputs)} → ${_fmtFlow(r.outputs)}`; }
+function _recipeLabel(r) { return `${r.inputs.map(([k]) => k).join(' + ')} → ${r.outputs.map(([k]) => k).join(' + ')}`; }
 
 function _buildDef(type, recipeId = null) {
     const b = BUILDINGS[type];
     if (!b) return null;
     const base = { label: b.label, icon: b.icon, section: b.section, kind: b.kind, cost: _cost(b.cost), inputs: [], outputs: [] };
     switch (b.kind) {
-        case 'extractor':
+        case 'extractor': {
+            const boost = b.boost ? [{ ..._port(b.boost[0], b.boost[1]), label: `${b.boost[0].toUpperCase()} (OPT.)`, optional: true }] : [];
             return { ...base, gatedOn: b.extracts,
-                inputs:  [_port('Energy', b.energy)],
+                inputs:  [_port('Energy', b.energy), ...boost],
                 outputs: [_port(b.extracts, b.rate)],
-                description: `Consumes 1 ${b.extracts} deposit` };
+                description: `Uses up 1 ${b.extracts} deposit` + (b.boost ? `. Optional: ${b.boost[0]} gives ×${b.boost[2]} output` : '') };
+        }
         case 'generator':
-            return { ...base,
+            return { ...base, gatedOn: b.site,
                 inputs:  b.fuel ? [_port(b.fuel[0], b.fuel[1])] : [],
                 outputs: [_port('Energy', b.power)],
-                description: b.powerByLevel ? `${b.fuel[0]} → ${b.power} Energy. Much better at higher levels` : b.fuel ? `${b.fuel[0]} → ${b.power} Energy` : `${b.power} Energy, no fuel` };
+                description: b.fuel ? `${b.fuel[0]} → ${b.power} Energy` : `${b.power} Energy, no fuel. Needs a ${b.site}; each extra one makes ${Math.round(b.decay * 100)}% of the last` };
         case 'crafter': {
             const r = recipeId ? RECIPE_BY_ID[recipeId] : null;
             if (!r) return { ...base, description: b.description };
+            const t = r.time || 1;
             return { ...base,
-                inputs:  [...r.inputs.map(([k, q]) => _port(k, q)), _port('Energy', r.energy ?? b.energy)],
-                outputs: r.outputs.map(([k, q]) => _port(k, q)),
+                inputs:  [...r.inputs.map(([k, q]) => _port(k, q, t)), _port('Energy', r.energy ?? b.energy)],
+                outputs: r.outputs.map(([k, q]) => _port(k, q, t)),
                 description: _recipeLabel(r) };
         }
         case 'inventory':
@@ -51,6 +55,11 @@ function _buildDef(type, recipeId = null) {
                 inputs:  [{ id: 'inv_in',  label: 'IN',  color: '#aa55ff' }],
                 outputs: [{ id: 'inv_out', label: 'OUT', color: '#aa55ff' }],
                 capacity: 100, description: b.description };
+        case 'core': {
+            const tier = KELPY_TIERS[getKelpyTier()];
+            return { ...base, inputs: tier ? tier.needs.map(([k, q]) => _port(k, q)) : [], outputs: [],
+                     description: tier ? `${b.description}. Tier ${getKelpyTier() + 1}/${KELPY_TIERS.length}` : 'Kelpy is fully fed. For now.' };
+        }
         case 'milestone':
             return { ...base, inputs: b.needs.map(([k, q]) => _port(k, q)), outputs: [], description: b.description };
     }
@@ -61,8 +70,12 @@ export const NODE_DEFS = Object.fromEntries(Object.keys(BUILDINGS).map(t => [t, 
 
 function _isCrafter(type)   { return BUILDINGS[type]?.kind === 'crafter'; }
 function _isMilestone(type) { return BUILDINGS[type]?.kind === 'milestone'; }
-function _isLeveled(type)   { return !!BUILDINGS[type] && !_isMilestone(type); }
-function _canSwitchOff(type) { return !!BUILDINGS[type] && !_isMilestone(type) && type !== 'inventory'; }
+function _isCore(type)      { return BUILDINGS[type]?.kind === 'core'; }
+function _isAccumulator(type) { return _isMilestone(type) || _isCore(type); }   // one-shot buffers: no flush, unique
+function _isGenerator(type) { return BUILDINGS[type]?.kind === 'generator'; }
+function _isLeveled(type)   { return !!BUILDINGS[type] && !_isAccumulator(type); }
+function _canSwitchOff(type) { return !!BUILDINGS[type] && !_isAccumulator(type) && type !== 'inventory'; }
+function _depositKey(type)  { return BUILDINGS[type]?.extracts ?? BUILDINGS[type]?.site; }
 function _defaultRecipe(type) { return _isCrafter(type) ? (unlockedRecipesFor(type)[0]?.id || null) : null; }
 
 // ── Router nodes (merger / splitter) ─────────────────────────
@@ -182,6 +195,24 @@ let _placeFlashTimer = null;
 let vpX    = 0;
 let vpY    = 0;
 let vpZoom = 1;
+const MIN_ZOOM = 0.05;
+
+// Redraw only the pipes touching nodes that moved, at most once per frame.
+// Rebuilding every pipe on every mouse move starves the game tick.
+const _dirtyNodes = new Set();
+let _redrawFrame  = 0;
+function _scheduleConnRedraw(nodeIds) {
+    nodeIds.forEach(id => _dirtyNodes.add(id));
+    if (_redrawFrame) return;
+    _redrawFrame = requestAnimationFrame(() => {
+        _redrawFrame = 0;
+        connections.filter(c => _dirtyNodes.has(c.fromNode) || _dirtyNodes.has(c.toNode)).forEach(c => {
+            document.getElementById(`conn-${c.id}`)?.remove();
+            _drawConnection(c);
+        });
+        _dirtyNodes.clear();
+    });
+}
 
 // Pan state
 let isPanning   = false;
@@ -200,6 +231,7 @@ const _selected = new Set();   // node ids in the current box selection
 let _lastMouse  = { clientX: 0, clientY: 0 };
 let _simulating = false;       // offline catch-up: skip all per-tick DOM work
 let _gridStats  = { made: 0, used: 0 };
+let _gridLive   = false;       // something drew power last tick
 let districts   = [];          // { id, name, x, y, w, h } in world space
 let _drawingDistrict = false;
 
@@ -283,12 +315,11 @@ function _getLeveledDef(type, level, recipe = null) {
     const base  = _buildDef(type, recipe);
     if (!_isLeveled(type)) return { ...base, maxConns: 1 };
     const mult  = LEVEL_RATE_MULT[level - 1] || 1;
-    const table = BUILDINGS[type]?.powerByLevel;
 
     // Levels multiply throughput. The power draw stays the same.
-    const scale   = p => ({ ...p, rate: (p.rate || 1) * mult });
-    const inputs  = base.inputs.map(p => (p.id === 'energy' || table) ? p : scale(p));
-    const outputs = base.outputs.map(p => table ? { ...p, rate: table[level - 1] } : scale(p));
+    const scale   = p => ({ ...p, rate: (p.rate || 1) * mult, per: (p.per ?? p.rate ?? 1) * mult });
+    const inputs  = base.inputs.map(p => p.id === 'energy' ? p : scale(p));
+    const outputs = base.outputs.map(scale);
 
     // Placing at a level costs the same as placing at L1 and upgrading to it
     const upgrades = [];
@@ -298,7 +329,15 @@ function _getLeveledDef(type, level, recipe = null) {
     return { ...base, inputs, outputs, cost, maxConns: LEVEL_MAX_OUT_CONN[level - 1] || 1 };
 }
 
-function _nodeDef(node) { return _getLeveledDef(node.type, node.level || 1, node.recipe); }
+function _nodeDef(node) {
+    const def   = _getLeveledDef(node.type, node.level || 1, node.recipe);
+    const decay = BUILDINGS[node.type]?.decay;
+    if (!decay) return def;
+    // The best spots go first: the n-th building of this type makes decay^(n-1) of the base
+    const rank = nodes.filter(n => n.type === node.type && n.id < node.id).length;
+    const f    = decay ** rank;
+    return { ...def, outputs: def.outputs.map(o => ({ ...o, rate: o.rate * f, per: o.per * f })) };
+}
 
 // ── Tooltip ───────────────────────────────────────────────────
 
@@ -320,10 +359,10 @@ function _hideTooltip() {
     _clearHoveredTooltip();
 }
 
+function _num(x) { return +(+x).toFixed(2); }
 function _portRateStr(portDef) {
-    const rate   = portDef.rate   || 1;
     const period = portDef.period || 1;
-    return period === 1 ? `×${rate}/t` : `×${rate}/${period}t`;
+    return period === 1 ? `×${_num(portDef.rate || 1)}/t` : `×${_num(portDef.per)}/${period}t`;
 }
 
 function _nodeTooltipHtml(def, level, missingIds = []) {
@@ -341,7 +380,8 @@ function _nodeTooltipHtml(def, level, missingIds = []) {
         ? def.outputs.map(o => `<li>${o.label} ${_portRateStr(o)}</li>`).join('')
         : '<li>—</li>';
     const lvlStr = level
-        ? `<div class="tt-title">LEVEL</div><ul><li>L${level}/5 · ≤${LEVEL_MAX_OUT_CONN[level - 1]} out/port</li></ul>`
+        ? `<div class="tt-title">LEVEL</div><ul><li>L${level}/5 · ≤${LEVEL_MAX_OUT_CONN[level - 1]} out/port</li>` +
+          (level > 1 ? `<li>Cost includes every upgrade L1→L${level}</li>` : '') + `</ul>`
         : '';
     const about = `<div class="tt-title">${def.label}</div>` + (def.description ? `<p class="tt-desc">${def.description}</p>` : '');
     return `${about}${lvlStr}<div class="tt-title">PLACEMENT COST</div><ul>${place}</ul>` +
@@ -352,14 +392,15 @@ function _nodeTooltipHtml(def, level, missingIds = []) {
 // Sidebar tooltip: crafters list their unlocked recipes instead of fixed ports.
 function _sidebarTooltipHtml(type, level, missingIds = []) {
     const def = _getLeveledDef(type, level, _defaultRecipe(type));
-    if (_isMilestone(type)) return _milestoneTooltipHtml(null, def);
+    if (_isAccumulator(type)) return _milestoneTooltipHtml(null, def);
     if (!_isCrafter(type)) return _nodeTooltipHtml(def, level, missingIds);
     const missingSet = new Set(missingIds);
     const place = def.cost.map(c => `<li${missingSet.has(c.id) ? ' class="tt-missing"' : ''}>${c.id} ×${c.qty}</li>`).join('') || '<li>FREE</li>';
     const mult  = LEVEL_RATE_MULT[level - 1] || 1;
     const recipes = unlockedRecipesFor(type).map(r => `<li>${_recipeLabel(r)} · ${r.energy ?? BUILDINGS[type].energy} energy/t</li>`).join('') || '<li>—</li>';
     return `<div class="tt-title">${def.label}</div><p class="tt-desc">${BUILDINGS[type].description}</p>` +
-           `<div class="tt-title">LEVEL</div><ul><li>L${level}/5 · rate ×${mult} · power draw unchanged</li></ul>` +
+           `<div class="tt-title">LEVEL</div><ul><li>L${level}/5 · rate ×${mult} · power draw unchanged</li>` +
+           (level > 1 ? `<li>Cost includes every upgrade L1→L${level}</li>` : '') + `</ul>` +
            `<div class="tt-title">PLACEMENT COST</div><ul>${place}</ul>` +
            `<div class="tt-title">RECIPES (pick on node)</div><ul>${recipes}</ul>`;
 }
@@ -430,6 +471,16 @@ function _isResourceKnown(res, discovered) {
     if ((_allResources?.dictionnary[res.key]?.quantity || 0) > 0) return true;
     return RECIPES.some(r => isRecipeUnlocked(r) && r.outputs.some(([k]) => k === res.key));
 }
+
+// Inventories: 75% of the resource types known so far, plus what the Kelpy Core grants.
+export function inventoryLimit() {
+    const discovered = _getDiscovered ? _getDiscovered() : {};
+    const known = RESOURCES.filter(r => r.key !== 'Energy' && _isResourceKnown(r, discovered)).length;
+    const fed   = KELPY_TIERS.slice(0, getKelpyTier()).reduce((sum, t) => sum + t.inventories, 0);
+    return Math.ceil(0.75 * known) + fed;
+}
+
+function _inventoryCount() { return nodes.filter(n => n.type === 'inventory').length; }
 
 function _canGatherByHand(res, discovered) {
     return !!res.manual && (res.key === 'Energy' || !!discovered[res.key]);
@@ -596,10 +647,12 @@ function _initNodeBufs(node) {
     const allPorts = [...(def.inputs || []), ...(def.outputs || [])].filter(p => p.id !== 'energy');
     for (const port of allPorts) {
         const existing = node.bufs[port.id];
-        if (existing instanceof Buffer) continue;
+        if (existing instanceof Buffer && existing.capacity === cap) continue;
         // Milestone input ports hold exactly the amount they need
-        const cap = _isMilestone(node.type) ? (port.rate || BUF_CAP) : BUF_CAP;
-        node.bufs[port.id] = (existing && 'q' in existing)
+        const cap = _isAccumulator(node.type) ? (port.rate || BUF_CAP) : BUF_CAP;
+        node.bufs[port.id] = existing instanceof Buffer
+            ? Buffer.fromJSON({ q: existing.peek(), cap })
+            : (existing && 'q' in existing)
             ? Buffer.fromJSON({ ...existing, cap })   // restore from saved JSON
             : new Buffer(cap);                         // fresh
     }
@@ -704,23 +757,29 @@ export function tickNodeGraph() {
     _doConnectionTransfers();
     const d = _allResources.dictionnary;
 
-    // Energy grid: generators run first and fill the pool, then consumers draw
-    // from it. A factory that cannot get its full energy draw does not fire.
+    // Energy grid, one step per tick:
+    //  1. every switched-on generator with fuel burns and produces (excess past capacity is lost)
+    //  2. every switched-on consumer draws its power, working or not
+    //  3. if the pool can't cover the draw, nothing runs this tick, and if power
+    //     was flowing last tick the breakers trip
     const energyRes = d['Energy'];
-    const grid = { pool: energyRes ? energyRes.quantity : 0, cap: energyRes ? energyRes.capacity : 0,
-                   made: 0, used: 0, starved: false };
-    const isGen = n => BUILDINGS[n.type]?.kind === 'generator';
-    const ordered = [...nodes.filter(isGen), ...nodes.filter(n => !isGen(n))];
-
-    ordered.forEach(node => _tickNode(node, d, grid));
-
+    const grid = { made: 0, demand: 0, powered: true };
+    nodes.filter(n => _isGenerator(n.type)).forEach(n => _tickGenerator(n, grid));
+    nodes.forEach(n => { grid.demand += _drawOf(n); });
+    let pool = (energyRes?.quantity || 0) + grid.made;
+    grid.powered = pool >= grid.demand;
+    if (grid.powered) pool -= grid.demand;
     if (energyRes) {
-        energyRes.quantity = Math.max(0, Math.min(energyRes.capacity, grid.pool));
+        energyRes.quantity = Math.max(0, Math.min(energyRes.capacity, pool));
         _updateResourceDisplay('Energy', energyRes.quantity, energyRes.capacity);
     }
-    // Demand outran supply while the grid was live: the breakers trip
-    if (grid.starved && grid.used > 0) _tripBreakers();
-    _gridStats = { made: grid.made, used: grid.used };
+    // Trip only when a live grid runs out. A cold grid (nothing ran last tick)
+    // just leaves machines waiting for power instead of shutting them down.
+    if (!grid.powered && _gridLive) _tripBreakers();
+    _gridLive = grid.powered && grid.demand > 0;
+
+    [...nodes].filter(n => !_isGenerator(n.type)).forEach(node => _tickNode(node, d, grid));
+    _gridStats = { made: grid.made, used: grid.demand };
     _updateGridReadout();
 
     // Refresh whatever tooltip is currently open (port buffer, milestone progress, ...)
@@ -728,6 +787,27 @@ export function tickNodeGraph() {
         const tt = document.getElementById('hud-tooltip');
         if (tt && !tt.classList.contains('hidden')) tt.innerHTML = _hoveredTooltip();
     }
+}
+
+// Power drawn this tick: every switched-on extractor or crafter, whether or not it works.
+function _drawOf(node) {
+    if (node.off) return 0;
+    const kind = BUILDINGS[node.type]?.kind;
+    if (kind !== 'extractor' && kind !== 'crafter') return 0;
+    return _nodeDef(node).inputs.find(i => i.id === 'energy')?.rate || 0;
+}
+
+function _tickGenerator(node, grid) {
+    if (node.off) { _setNodeActive(node.id, false, 'switched off'); return; }
+    const def  = _nodeDef(node);
+    const fuel = def.inputs[0];
+    if (fuel && !(node.bufs?.[fuel.id]?.has(_resKey(fuel.id), fuel.rate) ?? false)) {
+        _setNodeActive(node.id, false, 'no fuel');
+        return;
+    }
+    if (fuel) node.bufs[fuel.id].takeKey(_resKey(fuel.id), fuel.rate);
+    grid.made += def.outputs[0]?.rate || 0;
+    _setNodeActive(node.id, true);
 }
 
 function _tickNode(node, d, grid) {
@@ -852,6 +932,21 @@ function _tickNode(node, d, grid) {
         return;
     }
 
+    // ── Kelpy core: accumulates the current tier, then moves on to the next ──
+    if (_isCore(node.type)) {
+        const ready = def.inputs.length > 0 && def.inputs.every(inp =>
+            node.bufs?.[inp.id]?.has(_resKey(inp.id), inp.rate || 1) ?? false
+        );
+        if (ready) {
+            def.inputs.forEach(inp => { node.bufs?.[inp.id]?.flush(); });
+            advanceKelpyTier();
+            _rebuildNodePorts(node);
+        } else {
+            _setNodeActive(node.id, def.inputs.some(inp => !(node.bufs?.[inp.id]?.isEmpty() ?? true)), 'waiting to be fed');
+        }
+        return;
+    }
+
     // ── Milestone: one-shot accumulator ──
     if (_isMilestone(node.type)) {
         const ready = def.inputs.every(inp =>
@@ -872,45 +967,41 @@ function _tickNode(node, d, grid) {
     // ── Generic factory: reads input port buffers, writes output port buffers ──
     if (_isCrafter(node.type) && !node.recipe) { _setNodeActive(node.id, false, 'no recipe selected'); return; }
 
-    const allConnected = def.inputs.every(inp =>
-        inp.id === 'energy' ||
-        connections.some(c => c.toNode === node.id && c.toPort === inp.id)
-    );
+    const required = def.inputs.filter(inp => inp.id !== 'energy' && !inp.optional);
+    const allConnected = required.every(inp => connections.some(c => c.toNode === node.id && c.toPort === inp.id));
     if (!allConnected) { _setNodeActive(node.id, false, 'input not connected'); return; }
 
-    const energyInp  = def.inputs.find(i => i.id === 'energy');
-    const energyRate = energyInp ? (energyInp.rate || 1) : 0;
-    const energyOut  = def.outputs.find(o => o.id === 'energy');
-
-    const hasInputs = def.inputs.every(inp =>
-        inp.id === 'energy' ||
-        (node.bufs?.[inp.id]?.has(_resKey(inp.id), inp.rate || 1) ?? false)
-    );
+    const hasInputs = required.every(inp => node.bufs?.[inp.id]?.has(_resKey(inp.id), inp.rate || 1) ?? false);
     // With two outputs, one having room is enough: the full one's excess is lost,
     // so an unused byproduct (Ammonia) can't stop the line (Methane).
     const hasRoom = def.outputs.length === 0 || def.outputs.some(out =>
-        out.id === 'energy' ||
         (node.bufs?.[out.id]?.total ?? BUF_CAP) < BUF_CAP
     );
-    const hasPower = energyRate === 0 || grid.pool >= energyRate;
-    if (hasInputs && hasRoom && !hasPower) grid.starved = true;
-    const gridFull = !!energyOut && grid.pool >= grid.cap;   // don't burn fuel into a full grid
 
-    const canFire = hasInputs && hasRoom && hasPower && !gridFull;
+    const canFire = grid.powered && hasInputs && hasRoom;
     if (canFire) {
-        grid.pool -= energyRate;
-        grid.used += energyRate;
-        def.inputs.forEach(inp => {
-            if (inp.id === 'energy') return;
-            node.bufs[inp.id].takeKey(_resKey(inp.id), inp.rate || 1);
-        });
-        def.outputs.forEach(out => {
-            if (out.id === 'energy') { grid.pool += out.rate || 1; grid.made += out.rate || 1; }
-            else node.bufs[out.id].put(_resKey(out.id), out.rate || 1);
-        });
+        required.forEach(inp => node.bufs[inp.id].takeKey(_resKey(inp.id), inp.rate || 1));
+        // Optional booster: used when available, multiplies the output
+        const boost = def.inputs.find(inp => inp.optional);
+        const boosted = boost && (node.bufs?.[boost.id]?.has(_resKey(boost.id), boost.rate) ?? false);
+        if (boosted) node.bufs[boost.id].takeKey(_resKey(boost.id), boost.rate);
+        const mult = boosted ? BUILDINGS[node.type].boost[2] : 1;
+        def.outputs.forEach(out => node.bufs[out.id].put(_resKey(out.id), (out.rate || 1) * mult));
     }
-    const why = !hasInputs ? 'waiting for inputs' : !hasRoom ? 'output full' : !hasPower ? 'NO POWER' : gridFull ? 'grid full' : '';
+    const why = !grid.powered ? 'NO POWER' : !hasInputs ? 'waiting for inputs' : !hasRoom ? 'output full' : '';
     _setNodeActive(node.id, canFire, why);
+}
+
+// Ports changed (Kelpy core tier, recipe): drop pipes to ports that no longer exist and redraw.
+function _rebuildNodePorts(node) {
+    const def   = _nodeDef(node);
+    const ports = new Set([...def.inputs, ...def.outputs].map(p => p.id));
+    connections.filter(c => (c.toNode === node.id && !ports.has(c.toPort)) || (c.fromNode === node.id && !ports.has(c.fromPort)))
+               .forEach(c => _deleteConnection(c.id, true));
+    for (const id of Object.keys(node.bufs || {})) if (!ports.has(id)) delete node.bufs[id];
+    document.getElementById(`node-${node.id}`)?.remove();
+    _renderNode(node);
+    _redrawAllConnections();
 }
 
 // Flush a port's Buffer back to the global pool.
@@ -971,6 +1062,7 @@ function _isSidebarVisible(type, def, discovered) {
     if (!isBuildingUnlocked(type)) return false;
     if (def.gatedOn && !discovered[def.gatedOn]) return false;
     if (_isMilestone(type)) return !hasMilestone(type) && !nodes.some(n => n.type === type);
+    if (_isCore(type)) return !nodes.some(n => n.type === type);
     return true;
 }
 
@@ -1079,7 +1171,7 @@ function _renderSidebar() {
 function _renderSidebarItem(container, type) {
     const def        = NODE_DEFS[type];
     const level      = _sidebarLevel[type] || 1;
-    const depositKey = BUILDINGS[type]?.extracts;
+    const depositKey = _depositKey(type);
     const leveled    = _isLeveled(type);
     let depositBadge = '';
     let noDeposit    = false;
@@ -1087,6 +1179,11 @@ function _renderSidebarItem(container, type) {
         const count = (_getDeposits()[depositKey] || 0);
         noDeposit   = count <= 0;
         depositBadge = `<span class="fsb-deposit ${noDeposit ? 'fsb-deposit-empty' : ''}">${count}</span>`;
+    }
+    if (type === 'inventory') {
+        const used = _inventoryCount(), limit = inventoryLimit();
+        noDeposit    = used >= limit;
+        depositBadge = `<span class="fsb-deposit ${noDeposit ? 'fsb-deposit-empty' : ''}" title="Inventories placed / allowed">${used}/${limit}</span>`;
     }
 
     container.innerHTML = `
@@ -1212,7 +1309,7 @@ function _fitView(minX, minY, maxX, maxY, pad = 40) {
     const rect  = canvas.getBoundingClientRect();
     const bboxW = maxX - minX;
     const bboxH = maxY - minY;
-    vpZoom = Math.max(0.2, Math.min(
+    vpZoom = Math.max(MIN_ZOOM, Math.min(
         1,
         (rect.width  - pad * 2) / bboxW,
         (rect.height - pad * 2) / bboxH
@@ -1236,14 +1333,14 @@ function _initZoomPan() {
         const mouseY = e.clientY - rect.top;
 
         const delta   = e.deltaY > 0 ? 0.9 : 1.1;
-        const newZoom = Math.min(3, Math.max(0.2, vpZoom * delta));
+        const newZoom = Math.min(3, Math.max(MIN_ZOOM, vpZoom * delta));
 
         vpX = mouseX - (mouseX - vpX) * (newZoom / vpZoom);
         vpY = mouseY - (mouseY - vpY) * (newZoom / vpZoom);
         vpZoom = newZoom;
 
+        // Pipes live in world space inside the transformed layer: no redraw needed
         _applyTransform();
-        _redrawAllConnections();
     }, { passive: false });
 
     document.addEventListener('keydown', (e) => {
@@ -1278,7 +1375,6 @@ function _initZoomPan() {
         vpX = panOriginX + (e.clientX - panStartX);
         vpY = panOriginY + (e.clientY - panStartY);
         _applyTransform();
-        _redrawAllConnections();
     });
 
     document.addEventListener('mouseup', () => {
@@ -1344,8 +1440,12 @@ function _placeNode(type, level = 1, worldX = null, worldY = null, recipe = null
     if (_isCrafter(type) && !recipe) recipe = _defaultRecipe(type);
     const ldef = _getLeveledDef(type, level, recipe);
 
-    // Milestones are unique
-    if (_isMilestone(type) && (hasMilestone(type) || nodes.some(n => n.type === type))) return false;
+    // Milestones and the core are unique
+    if (_isAccumulator(type) && (hasMilestone(type) || nodes.some(n => n.type === type))) return false;
+    if (type === 'inventory' && _inventoryCount() >= inventoryLimit()) {
+        _reportCantPay(`<div class="tt-title">INVENTORY LIMIT ${inventoryLimit()}</div><p class="tt-desc">Feed the KELPY CORE for more, or remove one.</p>`, []);
+        return false;
+    }
 
     const missing = _missingCost(ldef.cost);
     if (missing.length) {
@@ -1355,8 +1455,8 @@ function _placeNode(type, level = 1, worldX = null, worldY = null, recipe = null
         return false;
     }
 
-    // Check / consume deposit for raw resource nodes
-    const depositKey = BUILDINGS[type]?.extracts;
+    // Check / consume deposit (or site) for extractors and turbines
+    const depositKey = _depositKey(type);
     if (depositKey !== undefined) {
         const dep = _getDeposits();
         if ((dep[depositKey] || 0) <= 0) {
@@ -1412,7 +1512,7 @@ function _startGhostPlacement(type, level, recipe = null) {
 
 // Copy every selected node and the pipes between them, as one drop.
 function _startGroupCopy(anchor) {
-    const members = nodes.filter(n => _selected.has(n.id) && !_isMilestone(n.type));
+    const members = nodes.filter(n => _selected.has(n.id) && !_isAccumulator(n.type));
     if (!members.length) return;
     _cancelPlacement();
     _cancelPending();
@@ -1438,8 +1538,13 @@ function _placeGroup(pending, worldX, worldY) {
         _reportCantPay(`<div class="tt-title">GROUP COST</div><ul>${html}</ul>`, missing);
         return false;
     }
+    const newInventories = group.filter(g => g.type === 'inventory').length;
+    if (newInventories && _inventoryCount() + newInventories > inventoryLimit()) {
+        _reportCantPay(`<div class="tt-title">INVENTORY LIMIT ${inventoryLimit()}</div><p class="tt-desc">This copy has ${newInventories}. Feed the KELPY CORE for more.</p>`, []);
+        return false;
+    }
     const wantDeposits = {};
-    group.forEach(g => { const k = BUILDINGS[g.type]?.extracts; if (k) wantDeposits[k] = (wantDeposits[k] || 0) + 1; });
+    group.forEach(g => { const k = _depositKey(g.type); if (k) wantDeposits[k] = (wantDeposits[k] || 0) + 1; });
     const short = Object.entries(wantDeposits).filter(([k, n]) => (_getDeposits()[k] || 0) < n).map(([k]) => k);
     if (short.length) {
         _reportCantPay(`<div class="tt-title">NOT ENOUGH DEPOSITS</div><ul>${short.map(k => `<li class="tt-missing">${k}</li>`).join('')}</ul>`, []);
@@ -1462,7 +1567,7 @@ function _placeGroup(pending, worldX, worldY) {
 }
 
 function _startNodeCopy(node) {
-    if (_isMilestone(node.type)) return;
+    if (_isAccumulator(node.type)) return;
     _startGhostPlacement(node.type, node.level || 1, node.recipe || null);
 }
 
@@ -1774,7 +1879,7 @@ function _renderNode(node) {
     if (ROUTER_DEFS[node.type]) el.classList.add('factory-node-router');
     if (node.off) el.classList.add('factory-node-off');
     if (_selected.has(node.id)) el.classList.add('fn-selected');
-    if (_isMilestone(node.type)) el.classList.add('factory-node-milestone');
+    if (_isAccumulator(node.type)) el.classList.add('factory-node-milestone');
 
     // Recipe selector (crafters only)
     if (_isCrafter(node.type)) {
@@ -1859,7 +1964,7 @@ function _renderNode(node) {
         el.addEventListener('mousemove', _moveTooltip);
         el.addEventListener('mouseleave', _hideTooltip);
     }
-    const renderHeaderTooltip = () => _isMilestone(node.type)
+    const renderHeaderTooltip = () => _isAccumulator(node.type)
         ? _milestoneTooltipHtml(node, def)
         : _nodeTooltipHtml(def, leveled ? level : null);
     header.addEventListener('mouseenter', (e) => {
@@ -1890,14 +1995,35 @@ function _refreshRecipeSelectors() {
 
 // Switching recipe changes the node's ports: buffers go back to the base
 // stockpile and every pipe attached to the node is removed.
+// Switching recipe changes the node's ports. Buffers go back to the stockpile;
+// each pipe is moved to the new port at the same position on the same side, as
+// long as the other end accepts the new resource (Inventories and routers always do).
 function _setNodeRecipe(node, recipeId) {
     if (!RECIPE_BY_ID[recipeId] || node.recipe === recipeId) return;
     const oldDef = _nodeDef(node);
     [...oldDef.inputs, ...oldDef.outputs].filter(p => p.id !== 'energy').forEach(p => _flushPortBuf(node, p));
-    connections.filter(c => c.fromNode === node.id || c.toNode === node.id)
-               .forEach(c => _deleteConnection(c.id, true));
+    const oldIns  = oldDef.inputs.filter(p => p.id !== 'energy').map(p => p.id);
+    const oldOuts = oldDef.outputs.map(p => p.id);
     node.recipe = recipeId;
     node.bufs   = {};
+    const newDef  = _nodeDef(node);
+    const newIns  = newDef.inputs.filter(p => p.id !== 'energy' && !p.optional).map(p => p.id);
+    const newOuts = newDef.outputs.map(p => p.id);
+
+    const isGenericEnd = (nodeId, portId) => {
+        const n = nodes.find(x => x.id === nodeId);
+        return !!n && (ROUTER_DEFS[n.type] || portId === 'inv_in' || portId === 'inv_out');
+    };
+    connections.filter(c => c.toNode === node.id || c.fromNode === node.id).forEach(c => {
+        const incoming = c.toNode === node.id;
+        const idx      = (incoming ? oldIns : oldOuts).indexOf(incoming ? c.toPort : c.fromPort);
+        const newPort  = (incoming ? newIns : newOuts)[idx];
+        const otherOk  = incoming ? isGenericEnd(c.fromNode, c.fromPort) : isGenericEnd(c.toNode, c.toPort);
+        const taken    = incoming && connections.some(o => o !== c && o.toNode === node.id && o.toPort === newPort);
+        if (!newPort || !otherOk || taken) { _deleteConnection(c.id, true); return; }
+        if (incoming) c.toPort = newPort; else c.fromPort = newPort;
+        c.resourceId = newPort;
+    });
     document.getElementById(`node-${node.id}`)?.remove();
     _renderNode(node);
     _redrawAllConnections();
@@ -1929,6 +2055,10 @@ function _makePort(node, side, portDef) {
     dot.addEventListener('click', (e) => { e.stopPropagation(); _handlePortClick(dot, node, side, portDef); });
     dot.addEventListener('dblclick', (e) => {
         e.stopPropagation();
+        if (_isAccumulator(node.type)) {
+            _showTooltip(`<div class="tt-title">${portDef.label}</div><p class="tt-desc">Can't flush: what goes in here stays in.</p>`, e);
+            return;
+        }
         _flushPortBuf(node, portDef);
         _showTooltip(`<div class="tt-title">${portDef.label} BUFFER</div>${_portBufHtml(node, portDef)}`, e);
     });
@@ -1954,14 +2084,6 @@ function _handlePortClick(dot, node, side, portDef) {
     }
     if (side !== 'input')               { _cancelPending(); return; }
     if (pendingPort.nodeId === node.id) { _cancelPending(); return; }
-    if (connections.find(c => c.toNode === node.id && c.toPort === portDef.id)) { _cancelPending(); return; }
-
-    // Enforce max outgoing connections per output port based on source node's level
-    const srcNode   = nodes.find(n => n.id === pendingPort.nodeId);
-    const srcLevel  = srcNode ? (srcNode.level || 1) : 1;
-    const maxConns  = LEVEL_MAX_OUT_CONN[srcLevel - 1] || 1;
-    const outCount  = connections.filter(c => c.fromNode === pendingPort.nodeId && c.fromPort === pendingPort.portId).length;
-    if (outCount >= maxConns) { _flashError(dot); _cancelPending(); return; }
 
     const fromIsInventory = pendingPort.portId === 'inv_out';
     const toIsInventory   = portDef.id === 'inv_in';
@@ -1971,10 +2093,18 @@ function _handlePortClick(dot, node, side, portDef) {
     }
     const resourceId = (toIsInventory || portDef.generic) ? pendingPort.resourceId : portDef.id;
 
+    // A new link replaces old ones: whatever fed this input, and, if the output is
+    // already at its level's link limit, its oldest link.
+    connections.filter(c => c.toNode === node.id && c.toPort === portDef.id).forEach(c => _deleteConnection(c.id, true));
+    const srcNode  = nodes.find(n => n.id === pendingPort.nodeId);
+    const maxConns = ROUTER_DEFS[srcNode?.type] ? 1 : (LEVEL_MAX_OUT_CONN[(srcNode?.level || 1) - 1] || 1);
+    const outLinks = connections.filter(c => c.fromNode === pendingPort.nodeId && c.fromPort === pendingPort.portId);
+    outLinks.slice(0, Math.max(0, outLinks.length - maxConns + 1)).forEach(c => _deleteConnection(c.id, true));
+
     const conn = { id: nextId++, fromNode: pendingPort.nodeId, fromPort: pendingPort.portId,
                    toNode: node.id, toPort: portDef.id, resourceId };
     connections.push(conn);
-    _updateRouterColors();
+    _redrawAllConnections();
     _cancelPending();
 }
 
@@ -2104,7 +2234,7 @@ function _deleteNode(nodeId) {
     _selected.delete(nodeId);
     _updateSelectionBar();
     const node = nodes.find(n => n.id === nodeId);
-    const depositKey = node ? BUILDINGS[node.type]?.extracts : undefined;
+    const depositKey = node ? _depositKey(node.type) : undefined;
 
     // Return buffered resources to the base stockpile
     if (node) {
@@ -2158,20 +2288,29 @@ function _makeDraggable(el, node) {
         e.preventDefault();
     });
 
+    // Mouse moves are batched into one update per frame
+    let lastMove = null, frame = 0;
     document.addEventListener('mousemove', (e) => {
         if (!dragging) return;
-        group.forEach(g => {
-            g.n.x = g.x + (e.clientX - startX) / vpZoom;
-            g.n.y = g.y + (e.clientY - startY) / vpZoom;
-            if (g.el) { g.el.style.left = g.n.x + 'px'; g.el.style.top = g.n.y + 'px'; }
+        lastMove = e;
+        if (frame) return;
+        frame = requestAnimationFrame(() => {
+            frame = 0;
+            if (!dragging || !lastMove) return;
+            const ev = lastMove;
+            group.forEach(g => {
+                g.n.x = g.x + (ev.clientX - startX) / vpZoom;
+                g.n.y = g.y + (ev.clientY - startY) / vpZoom;
+                if (g.el) { g.el.style.left = g.n.x + 'px'; g.el.style.top = g.n.y + 'px'; }
+            });
+            _scheduleConnRedraw(group.map(g => g.n.id));
+            if (group.length > 1) return;
+            const worldX = node.x + el.offsetWidth  / 2;
+            const worldY = node.y + el.offsetHeight / 2;
+            const clipConn = _findConnectionAt(worldX, worldY, 22, node.id);
+            if (clipConn) _updatePreviewClip(clipConn, worldX, worldY, node);
+            else          _clearPreviewClip();
         });
-        _redrawAllConnections(); // clears preview paths — re-add below
-        if (group.length > 1) return;
-        const worldX = node.x + el.offsetWidth  / 2;
-        const worldY = node.y + el.offsetHeight / 2;
-        const clipConn = _findConnectionAt(worldX, worldY, 22, node.id);
-        if (clipConn) _updatePreviewClip(clipConn, worldX, worldY, node);
-        else          _clearPreviewClip();
     });
 
     document.addEventListener('mouseup', () => {
@@ -2288,27 +2427,36 @@ function _setDrawingDistrict(on) {
     document.getElementById('factory-canvas')?.classList.toggle('is-drawing-district', on);
 }
 
+const DISTRICT_COLORS = ['#00ff88', '#ffaa00', '#44aaff', '#ff5577', '#bb88ff', '#ffee55', '#55ddbb', '#c0c0c0'];
+
 function _finishDistrict(x, y, w, h) {
     _setDrawingDistrict(false);
-    _askDistrictName(`DISTRICT ${districts.length + 1}`, (name) => {
-        districts.push({ id: nextId++, name, x, y, w, h });
+    const color = DISTRICT_COLORS[districts.length % DISTRICT_COLORS.length];
+    _askDistrictName(`DISTRICT ${districts.length + 1}`, color, (name, picked) => {
+        districts.push({ id: nextId++, name, color: picked, x, y, w, h });
         _renderDistricts();
     });
 }
 
-function _askDistrictName(initial, done) {
+function _askDistrictName(initial, initialColor, done) {
     const overlay = document.createElement('div');
     overlay.className = 'popup-overlay';
     overlay.innerHTML =
         `<div class="popup-box"><div class="popup-label">// NAME THIS DISTRICT</div>` +
         `<input type="text" class="fn-district-name" maxlength="30" autocomplete="off"/>` +
+        `<div class="fn-district-swatches">${DISTRICT_COLORS.map(c => `<button class="fn-swatch" data-color="${c}" style="background:${c}"></button>`).join('')}</div>` +
         `<button class="hud-btn popup-close">OK</button></div>`;
     document.body.appendChild(overlay);
     const input = overlay.querySelector('input');
     input.value = initial;
     input.focus();
     input.select();
-    const finish = () => { const v = input.value.trim(); overlay.remove(); if (v) done(v); };
+    let color = initialColor || DISTRICT_COLORS[0];
+    const swatches = overlay.querySelectorAll('.fn-swatch');
+    const markPicked = () => swatches.forEach(b => b.classList.toggle('picked', b.dataset.color === color));
+    swatches.forEach(b => b.addEventListener('click', () => { color = b.dataset.color; markPicked(); input.focus(); }));
+    markPicked();
+    const finish = () => { const v = input.value.trim(); overlay.remove(); if (v) done(v, color); };
     overlay.querySelector('button').addEventListener('click', finish);
     input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') finish();
@@ -2323,19 +2471,28 @@ function _renderDistricts() {
     world.querySelectorAll('.fn-district').forEach(el => el.remove());
     bar.innerHTML = '';
     districts.forEach(dist => {
+        const color = dist.color || DISTRICT_COLORS[0];
         const el = document.createElement('div');
         el.className = 'fn-district';
-        el.style.cssText = `left:${dist.x}px;top:${dist.y}px;width:${dist.w}px;height:${dist.h}px`;
+        el.style.cssText = `left:${dist.x}px;top:${dist.y}px;width:${dist.w}px;height:${dist.h}px;border-color:${color}99;background:${color}0d`;
         const label = document.createElement('div');
         label.className = 'fn-district-label';
         label.textContent = dist.name;
+        label.style.color = color;
         label.title = 'Drag to move the district and everything in it';
         el.appendChild(label);
+        const grip = document.createElement('div');
+        grip.className = 'fn-district-resize';
+        grip.title = 'Drag to resize';
+        el.appendChild(grip);
         world.appendChild(el);
         _makeDistrictDraggable(label, el, dist);
+        _makeDistrictResizable(grip, el, dist);
 
         const chip = document.createElement('div');
         chip.className = 'fn-district-chip';
+        chip.style.borderColor = color;
+        chip.style.color = color;
         chip.title = 'Click to zoom · double-click to rename';
         const name = document.createElement('span');
         name.textContent = dist.name;
@@ -2349,8 +2506,25 @@ function _renderDistricts() {
         chip.appendChild(name);
         chip.appendChild(del);
         chip.addEventListener('click', () => _fitView(dist.x, dist.y, dist.x + dist.w, dist.y + dist.h));
-        chip.addEventListener('dblclick', () => _askDistrictName(dist.name, (n) => { dist.name = n; _renderDistricts(); }));
+        chip.addEventListener('dblclick', () => _askDistrictName(dist.name, color, (n, c) => { dist.name = n; dist.color = c; _renderDistricts(); }));
         bar.appendChild(chip);
+    });
+}
+
+function _makeDistrictResizable(grip, el, dist) {
+    grip.addEventListener('mousedown', (e) => {
+        if (spaceHeld || e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const startX = e.clientX, startY = e.clientY, ow = dist.w, oh = dist.h;
+        const move = (m) => {
+            dist.w = Math.max(80, ow + (m.clientX - startX) / vpZoom);
+            dist.h = Math.max(60, oh + (m.clientY - startY) / vpZoom);
+            el.style.width = dist.w + 'px'; el.style.height = dist.h + 'px';
+        };
+        const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); };
+        document.addEventListener('mousemove', move);
+        document.addEventListener('mouseup', up);
     });
 }
 
@@ -2370,7 +2544,7 @@ function _makeDistrictDraggable(label, el, dist) {
                 g.n.x = g.x + dx; g.n.y = g.y + dy;
                 if (g.el) { g.el.style.left = g.n.x + 'px'; g.el.style.top = g.n.y + 'px'; }
             });
-            _redrawAllConnections();
+            _scheduleConnRedraw(inside.map(g => g.n.id));
         };
         const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); };
         document.addEventListener('mousemove', move);
@@ -2458,6 +2632,7 @@ export function resetFactory() {
     _updateSelectionBar();
     _renderDistricts();
     _gridStats = { made: 0, used: 0 };
+    _gridLive  = false;
     _updateGridReadout();
 
     // Reset sidebar levels to 1
@@ -2478,6 +2653,7 @@ export function save_factories() {
 export function load_factories(data) {
     if (!data) return;
     _selected.clear();
+    _gridLive = false;
     nodes = []; connections = [];
     nextId = data.nextId || 1;
     vpX    = data.vpX    || 0;

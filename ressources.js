@@ -5,13 +5,13 @@ import { init_upgrades, save_upgrades, load_upgrades, reset_upgrades } from "./u
 import { init_options, save_dyn_settings, load_dyn_settings } from "./options.js";
 import { handRecipesFor, init_progression, init_phase_overlay, fire_phase_entry, save_progression, load_progression, reset_progression, devSetPhase, getPhase, kelpy, showStoryOverlay } from "./progression.js";
 import { init_exploration, tickExploration, openExploreModal, onAssignmentChanged, describeExpedition, getDeposits, getDiscovered, consumeDeposit, refundDeposit, addDeposit, recallExpedition, save_exploration, load_exploration, reset_exploration, updateVitals, devSetStamina } from "./exploration.js";
-import { RESOURCES, BALANCE, resSlug } from "./gamedata.js";
+import { RESOURCES, SITES, BALANCE, resSlug } from "./gamedata.js";
 
 var player = new character();
 
 // Bumped when the game content changes incompatibly. Older saves keep only
 // the player's real-life data (goals, task list, stats, options).
-const SAVE_VERSION = 5;
+const SAVE_VERSION = 6;
 
 // ── Resources ─────────────────────────────────────────────────
 
@@ -349,12 +349,13 @@ function _canGather(key) {
     return !!def?.manual && (key === 'Energy' || !!getDiscovered()[key]);
 }
 
+// Crafts this tick, possibly a fraction: slow recipes (time > 1) take several ticks by hand too.
 function _craftsPossible(recipe) {
     const d = all_resources.dictionnary;
-    let n = Math.floor(player.physical);
-    for (const [k, q] of recipe.inputs)  n = Math.min(n, Math.floor(Math.min(d[k].quantity, d[k].capacity) / q));
-    for (const [k, q] of recipe.outputs) n = Math.min(n, Math.floor((d[k].capacity - d[k].quantity) / q));
-    return n;
+    let n = player.physical / (recipe.time || 1);
+    for (const [k, q] of recipe.inputs)  n = Math.min(n, Math.min(d[k].quantity, d[k].capacity) / q);
+    for (const [k, q] of recipe.outputs) n = Math.min(n, (d[k].capacity - d[k].quantity) / q);
+    return n > 1e-9 ? n : 0;
 }
 
 function _craftableBy(key) { return handRecipesFor(key).find(r => _craftsPossible(r) > 0) || null; }
@@ -670,7 +671,7 @@ function _initDevConsole() {
         if (cmd === 'deposit') {
             const { name, val } = nameAndNumber(parts);
             const r = RESOURCES.find(r => r.key === name);
-            if (!r || r.kind !== 'raw' || isNaN(val)) { devLog('Usage: deposit <raw resource> <n>', 'dev-line-err'); return; }
+            if ((!SITES[name] && (!r || r.kind !== 'raw')) || isNaN(val)) { devLog('Usage: deposit <raw resource or Wind Spot> <n>', 'dev-line-err'); return; }
             addDeposit(name, val);
             devLog(`OK: +${val} ${name} deposit(s)`, 'dev-line-ok');
             return;
@@ -786,7 +787,7 @@ window.onload = () => {
     init_factories({
         allResources: all_resources, tryProduce, getDeposits, consumeDeposit, refundDeposit, getDiscovered, assignPlayer, pushMessage,
     });
-    init_upgrades(all_resources, upgradeRandomNode, pushMessage, setConnTransferRate);
+    init_upgrades(all_resources, upgradeRandomNode, pushMessage, setConnTransferRate, player);
     init_phase_overlay();
     exo_planet.LoadGame({ catchUp: true });
     set_goals(dicoGoals, player);
