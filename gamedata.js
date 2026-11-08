@@ -169,7 +169,6 @@ export const RECIPE_BY_ID = Object.fromEntries(RECIPES.map(r => [r.id, r]));
 // energy: power drawn every tick while switched on (extractors, crafters).
 // boost: [resource, amount per tick, output multiplier] — optional extra input.
 // site: a deposit-only spot the building uses up instead of a resource deposit.
-// decay: each further building of this type produces this fraction of the previous one.
 export const BUILDINGS = {
     // Raw extraction
     wood_drone:         { kind: 'extractor', label: 'WOOD DRONE',      icon: '🌲', section: 'raw', unlock: 0, extracts: 'Wood',       rate: 1, energy: 1,
@@ -200,7 +199,7 @@ export const BUILDINGS = {
     methane_burner:  { kind: 'generator', label: 'METHANE BURNER',  icon: '☄', section: 'energy', unlock: 2, fuel: ['Methane', 1],  power: 16,
                        cost: [['Steel Beam', 80], ['Circuit Board', 30], ['Copper Spool', 60]] },
     eolienne:        { kind: 'generator', label: 'EOLIENNE',        icon: '✇', section: 'energy', unlock: 3, fuel: null, power: 40,
-                       site: 'Wind Spot', decay: 0.85,
+                       site: 'Wind Spot',
                        cost: [['Motor', 20], ['Steel Beam', 60], ['Glass', 60]] },
 
     // Production (multi-recipe)

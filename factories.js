@@ -40,7 +40,7 @@ function _buildDef(type, recipeId = null) {
             return { ...base, gatedOn: b.site,
                 inputs:  b.fuel ? [_port(b.fuel[0], b.fuel[1])] : [],
                 outputs: [_port('Energy', b.power)],
-                description: b.fuel ? `${b.fuel[0]} → ${b.power} Energy` : `${b.power} Energy, no fuel. Needs a ${b.site}; each extra one makes ${Math.round(b.decay * 100)}% of the last` };
+                description: b.fuel ? `${b.fuel[0]} → ${b.power} Energy` : `${b.power} Energy, no fuel. Needs a ${b.site} found by exploring` };
         case 'crafter': {
             const r = recipeId ? RECIPE_BY_ID[recipeId] : null;
             if (!r) return { ...base, description: b.description };
@@ -330,13 +330,7 @@ function _getLeveledDef(type, level, recipe = null) {
 }
 
 function _nodeDef(node) {
-    const def   = _getLeveledDef(node.type, node.level || 1, node.recipe);
-    const decay = BUILDINGS[node.type]?.decay;
-    if (!decay) return def;
-    // The best spots go first: the n-th building of this type makes decay^(n-1) of the base
-    const rank = nodes.filter(n => n.type === node.type && n.id < node.id).length;
-    const f    = decay ** rank;
-    return { ...def, outputs: def.outputs.map(o => ({ ...o, rate: o.rate * f, per: o.per * f })) };
+    return _getLeveledDef(node.type, node.level || 1, node.recipe);
 }
 
 // ── Tooltip ───────────────────────────────────────────────────

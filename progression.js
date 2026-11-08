@@ -252,7 +252,7 @@ function _openManual() {
     Object.values(BUILDINGS).filter(d => d.kind === 'generator').forEach(d => {
         if (!isUnlocked(d.unlock) && _phase < 2) { html += locked; return; }
         const out = `${d.power} energy/t`;
-        html += `<div class="bp-row" data-res="${d.fuel ? d.fuel[0] : ''}"><span>${d.icon} ${d.label}</span><span class="bp-arrow">←</span><span>${d.fuel ? _res(d.fuel[0]) : d.site ? `a ${d.site}, each one ${Math.round(d.decay * 100)}% of the last` : 'no fuel'}</span><span class="bp-dim">${out}</span></div>`;
+        html += `<div class="bp-row" data-res="${d.fuel ? d.fuel[0] : ''}"><span>${d.icon} ${d.label}</span><span class="bp-arrow">←</span><span>${d.fuel ? _res(d.fuel[0]) : d.site ? `a ${d.site} (found by exploring)` : 'no fuel'}</span><span class="bp-dim">${out}</span></div>`;
     });
     html += `</div>`;
 
