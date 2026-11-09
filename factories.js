@@ -1029,16 +1029,17 @@ function _rebuildNodePorts(node) {
     _redrawAllConnections();
 }
 
-// Empty a port's Buffer. refund: give it back to the stockpile, never past capacity
-// (deleting a node, changing its recipe). A double-click flush just destroys it.
+// Empty a port's Buffer. refund: give it back to the stockpile, even past capacity,
+// so deleting a node or changing its recipe never loses anything and players can
+// rearrange freely. A double-click flush just destroys it.
 function _flushPortBuf(node, portDef, refund = true) {
     const items = node.bufs?.[portDef.id]?.flush() || [];
     if (!refund || !_allResources) return;
     const d = _allResources.dictionnary;
     for (const { key, amt } of items) {
         const r = d[key];
-        if (!r || r.quantity >= r.capacity) continue;
-        r.quantity = Math.min(r.capacity, r.quantity + amt);
+        if (!r) continue;
+        r.quantity += amt;
         _updateResourceDisplay(key, r.quantity, r.capacity);
     }
 }
