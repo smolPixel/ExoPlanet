@@ -1725,6 +1725,24 @@ function _findConnectionAt(x, y, threshold = 22, excludeNodeId = null) {
     return null;
 }
 
+// Inventory IN and router inputs take anything; a machine's input takes one resource.
+function _isGenericInput(nodeId, portId) {
+    const n = nodes.find(x => x.id === nodeId);
+    if (!n) return true;
+    if (portId === 'inv_in') return true;
+    return !!(_nodeDef(n)?.inputs || []).find(p => p.id === portId)?.generic;
+}
+
+// Pipes saved by the old clip-through code carry a resource they shouldn't:
+// retype them the way a hand-drawn pipe would be.
+function _fixConnType(c) {
+    const from = nodes.find(x => x.id === c.fromNode);
+    const fromDef = from && (_nodeDef(from)?.outputs || []).find(p => p.id === c.fromPort);
+    const fromGeneric = c.fromPort === 'inv_out' || !!fromDef?.generic;
+    if (_isGenericInput(c.toNode, c.toPort)) c.resourceId = c.fromPort;
+    else if (fromGeneric) c.resourceId = c.toPort;
+}
+
 function _clipConnectionThroughNode(conn, node, worldX, worldY) {
     const resource = _getConnResource(conn);
     const def      = _nodeDef(node);
@@ -1733,12 +1751,15 @@ function _clipConnectionThroughNode(conn, node, worldX, worldY) {
     const outPort  = _firstCompatiblePort(def.outputs, resource); // may be null (terminal node)
 
     const { fromNode, fromPort, toNode, toPort } = conn;
-    const resA = (inPort.generic  || inPort.id  === 'inv_in')  ? resource : inPort.id;
+    // Same typing rule as drawing the two pipes by hand: a pipe out of a router or
+    // an Inventory stays generic, or a merger dropped on an iron pipe would only
+    // ever pass iron and choke on everything else it gets.
+    const resA = (inPort.generic || inPort.id === 'inv_in') ? fromPort : inPort.id;
 
     _deleteConnection(conn.id, true);
     connections.push({ id: nextId++, fromNode, fromPort, toNode: node.id, toPort: inPort.id, resourceId: resA });
     if (outPort) {
-        const resB = (outPort.generic || outPort.id === 'inv_out') ? resource : outPort.id;
+        const resB = _isGenericInput(toNode, toPort) ? outPort.id : toPort;
         connections.push({ id: nextId++, fromNode: node.id, fromPort: outPort.id, toNode, toPort, resourceId: resB });
     }
     _updateRouterColors();
@@ -2702,7 +2723,7 @@ export function load_factories(data) {
     });
     const ids = new Set(nodes.map(n => n.id));
     (data.connections || []).filter(c => ids.has(c.fromNode) && ids.has(c.toNode))
-        .forEach(c => { connections.push(c); _drawConnection(c); });
+        .forEach(c => { connections.push(c); _fixConnType(c); _drawConnection(c); });
     _updateRouterColors();
     districts = data.districts || [];
     Object.assign(_sidebarLevel, data.sidebarLevel || {});
