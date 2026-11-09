@@ -453,11 +453,7 @@ class ExoPlanet {
         if (s.dico) {
             for (const k in s.dico) {
                 if (s.dico.hasOwnProperty(k) && all_resources.dictionnary[k])
-                {
-                    const r = all_resources.dictionnary[k];
-                    r.load_ressource(s.dico[k]);
-                    r.quantity = Math.min(r.quantity, r.capacity);   // an old flush bug could overfill
-                }
+                    all_resources.dictionnary[k].load_ressource(s.dico[k]);
             }
         }
         load_progression(s.progression);
