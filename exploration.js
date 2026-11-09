@@ -267,6 +267,8 @@ function _tickExpedition() {
     drain /= _statFactor('physical', B.physicalDrainFactor);
     if (hasFood) drain *= B.foodDrainMult;
     stamina = Math.max(0, stamina - drain);
+    // Being out there wears on the mind too, slowly
+    mentalHealth = Math.max(0, mentalHealth - B.exploreMental * z.difficulty / _statFactor('spiritual', B.spiritualFactor));
 
     if (hasFood && ++_exp.foodTicks >= B.foodTicksPerRation) {
         _exp.foodTicks = 0;

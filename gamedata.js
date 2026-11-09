@@ -27,7 +27,8 @@ export const BALANCE = {
     lowStaminaWarn:        30,
     faintMental:           15,
     restStamina:           0.4,
-    restMental:            0.4,
+    restMental:            0.08,   // mental HP back per tick of rest: ~5x slower than stamina
+    exploreMental:         0.02,   // mental HP lost per tick out exploring, × zone difficulty
     dryDrainMult:          4,      // stamina drain out of drinkable-water range, without a Water Filter
     mentalFindFloor:       0.25,   // discovery multiplier at 0 mental HP (full at 100)
 

@@ -687,11 +687,11 @@ function _doConnectionTransfers() {
         // resource the receiver still has room for.
         const connRes = RESOURCE_COLORS[_resKey(conn.resourceId)] ? _resKey(conn.resourceId) : null;
         const share   = _fairShare(toBuf, _wantedByNode(toNode));
-        const pred    = connRes ? (e => e.key === connRes && toBuf.amountOf(e.key) < share)
-                                : (e => toBuf.amountOf(e.key) < share);
-        const entry   = fromBuf.peek().find(pred);
+        const room    = k => _roomFor(toNode, conn.toPort, k);
+        const pred    = e => (!connRes || e.key === connRes) && toBuf.amountOf(e.key) < share && room(e.key) > 0;
+        const entry   = fromBuf.peek().find(pred);   // first resource the receiver can take, not just the first one
         if (!entry) return;
-        const taken   = fromBuf.takeKey(entry.key, Math.min(connTransferRate, share - toBuf.amountOf(entry.key)));
+        const taken   = fromBuf.takeKey(entry.key, Math.min(connTransferRate, share - toBuf.amountOf(entry.key), room(entry.key)));
         if (!taken) return;
         fromBuf.toBack(entry.key);   // take turns, or a steady first resource blocks the rest forever
 
@@ -700,6 +700,28 @@ function _doConnectionTransfers() {
         if (actual > 0) _flashConnection(conn.id);
     });
 }
+
+// How much of `key` a port can still take, looking through routers to where it ends up.
+// An Inventory takes only what the stockpile has room for, so nothing upstream
+// fills with a resource that can't go anywhere and blocks the others behind it.
+function _roomFor(node, portId, key, depth = 0) {
+    if (!node || depth > 8) return 0;
+    if (node.type === 'inventory') {
+        const r = _allResources?.dictionnary?.[key];
+        if (!r) return 0;
+        return Math.max(0, r.capacity - r.quantity - (node.bufs?.inv_in?.amountOf(key) || 0));
+    }
+    if (ROUTER_DEFS[node.type]) {
+        const outs = connections.filter(c => c.fromNode === node.id);
+        if (!outs.length) return Infinity;   // nowhere to go yet: just buffer it
+        return outs.some(c => _roomFor(nodes.find(n => n.id === c.toNode), c.toPort, key, depth + 1) > 0) ? Infinity : 0;
+    }
+    const portKey = _resKey(portId);
+    return !RESOURCE_COLORS[portKey] || portKey === key ? Infinity : 0;
+}
+
+// Can anything leaving this router take `key`?
+function _routerCanPass(node, key) { return _roomFor(node, null, key) > 0; }
 
 // What a pipe ends up delivering: a Set of resource keys, or null for "anything".
 // Follows routers downstream so an Inventory only stages what is really wanted.
@@ -816,18 +838,16 @@ function _tickNode(node, d, grid) {
         const outBuf = node.bufs?.['inv_out'];
         let active   = false;
 
-        // Drain inv_in → global pool. A full resource holds back its own stream,
-        // but in a mixed stream the excess is dropped so it can't block the others.
+        // Drain inv_in → global pool. Pipes only bring what the stockpile has room
+        // for (_roomFor), so this normally empties every tick.
         if (inBuf) {
-            const mixed = inBuf.peek().length > 1;
             for (const { key } of inBuf.peek()) {
                 if (!d[key]) continue;
                 const space = d[key].capacity - d[key].quantity;
-                if (space <= 0) {
-                    if (mixed && inBuf.total >= inBuf.capacity) inBuf.takeKey(key, connTransferRate);
-                    continue;
-                }
-                const taken = inBuf.takeKey(key, Math.min(connTransferRate, space));
+                // No room: pipes stop at a full stockpile, so only a few units get here.
+                // If they ever fill the buffer (older save), drop them so others can pass.
+                if (space <= 0) { if (inBuf.total >= inBuf.capacity) inBuf.takeKey(key, Infinity); continue; }
+                const taken = inBuf.takeKey(key, space);
                 if (taken) {
                     d[key].quantity += taken.amount;
                     _updateResourceDisplay(key, d[key].quantity, d[key].capacity);
@@ -878,20 +898,31 @@ function _tickNode(node, d, grid) {
         const outBuf  = node.bufs?.['out'];
         let active    = !!(outBuf && !outBuf.isEmpty());
         if (outBuf && outBuf.total < outBuf.capacity) {
+            // Each incoming resource gets an equal part of the output buffer, and the
+            // one the buffer holds least of goes first: 75 iron + 0 tin → take tin.
+            const ins   = connections.filter(c => c.toNode === node.id);
+            const kinds = new Set(ins.map(c => RESOURCE_COLORS[_resKey(c.resourceId)] ? _resKey(c.resourceId) : 'any:' + c.id));
+            const share = Math.min(_fairShare(outBuf, _wantedByNode(node)), Math.floor(outBuf.capacity / Math.max(1, kinds.size)));
             const n = inPorts.length;
             node._rrIdx = (node._rrIdx || 0) % n;
+            let best = null;
             for (let i = 0; i < n; i++) {
                 const idx   = (node._rrIdx + i) % n;
                 const inBuf = node.bufs?.[inPorts[idx].id];
                 if (!inBuf || inBuf.isEmpty()) continue;
-                const share  = _fairShare(outBuf, _wantedByNode(node));
-                const entry  = inBuf.peek().find(e => outBuf.amountOf(e.key) < share);
-                if (!entry) continue;
-                const taken  = inBuf.takeKey(entry.key, Math.min(connTransferRate, share - outBuf.amountOf(entry.key)));
-                if (!taken) continue;
-                const actual = outBuf.put(taken.key, taken.amount);
-                if (actual < taken.amount) inBuf.put(taken.key, taken.amount - actual);
-                if (actual > 0) { active = true; node._rrIdx = (idx + 1) % n; break; }
+                for (const e of inBuf.peek()) {
+                    const have = outBuf.amountOf(e.key);
+                    if (have >= share || !_routerCanPass(node, e.key)) continue;
+                    if (!best || have < best.have) best = { idx, inBuf, key: e.key, have };
+                }
+            }
+            if (best) {
+                const taken = best.inBuf.takeKey(best.key, Math.min(connTransferRate, share - best.have));
+                if (taken) {
+                    const actual = outBuf.put(taken.key, taken.amount);
+                    if (actual < taken.amount) best.inBuf.put(taken.key, taken.amount - actual);
+                    if (actual > 0) { active = true; node._rrIdx = (best.idx + 1) % n; }
+                }
             }
         }
         _setNodeActive(node.id, active);
@@ -911,8 +942,8 @@ function _tickNode(node, d, grid) {
             const conn   = outs[(node._rrIdx + i) % n];
             const outBuf = node.bufs?.[conn.fromPort];
             if (!outBuf || outBuf.total >= outBuf.capacity) continue;
-            const wanted = _wantedByConn(conn);
-            const entry  = inBuf.peek().find(e => !wanted || wanted.has(e.key));
+            const toNode = nodes.find(n => n.id === conn.toNode);
+            const entry  = inBuf.peek().find(e => _roomFor(toNode, conn.toPort, e.key) > 0);
             if (!entry) continue;
             const taken  = inBuf.takeKey(entry.key, Math.min(connTransferRate, outBuf.capacity - outBuf.total));
             if (!taken) continue;
@@ -998,25 +1029,30 @@ function _rebuildNodePorts(node) {
     _redrawAllConnections();
 }
 
-// Flush a port's Buffer back to the global pool.
-function _flushPortBuf(node, portDef) {
-    if (!_allResources) return;
+// Empty a port's Buffer. refund: give it back to the stockpile, never past capacity
+// (deleting a node, changing its recipe). A double-click flush just destroys it.
+function _flushPortBuf(node, portDef, refund = true) {
+    const items = node.bufs?.[portDef.id]?.flush() || [];
+    if (!refund || !_allResources) return;
     const d = _allResources.dictionnary;
-    for (const { key, amt } of (node.bufs?.[portDef.id]?.flush() || [])) {
-        if (d[key]) { d[key].quantity += amt; _updateResourceDisplay(key, d[key].quantity, d[key].capacity); }
+    for (const { key, amt } of items) {
+        const r = d[key];
+        if (!r || r.quantity >= r.capacity) continue;
+        r.quantity = Math.min(r.capacity, r.quantity + amt);
+        _updateResourceDisplay(key, r.quantity, r.capacity);
     }
 }
 
 // Tooltip body for a port: reads node.bufs[portDef.id] directly.
 function _portBufHtml(node, portDef) {
     const buf = node.bufs?.[portDef.id];
-    if (!buf) return `<ul><li>0 / ${BUF_CAP}</li><li style="opacity:0.5;font-size:0.85em">double-click to flush</li></ul>`;
+    if (!buf) return `<ul><li>0 / ${BUF_CAP}</li><li style="opacity:0.5;font-size:0.85em">double-click to empty (destroys it)</li></ul>`;
     const total   = Math.round(buf.total);
     const entries = buf.peek();
     const detail  = entries.length > 1
         ? `<li style="opacity:0.7">${entries.map(e => `${e.key}: ${Math.round(e.amt)}`).join(' · ')}</li>`
         : '';
-    return `<ul><li>${total} / ${buf.capacity}</li>${detail}<li style="opacity:0.5;font-size:0.85em">double-click to flush</li></ul>`;
+    return `<ul><li>${total} / ${buf.capacity}</li>${detail}<li style="opacity:0.5;font-size:0.85em">double-click to empty (destroys it)</li></ul>`;
 }
 
 function _resKey(portId) {
@@ -2053,7 +2089,7 @@ function _makePort(node, side, portDef) {
             _showTooltip(`<div class="tt-title">${portDef.label}</div><p class="tt-desc">Can't flush: what goes in here stays in.</p>`, e);
             return;
         }
-        _flushPortBuf(node, portDef);
+        _flushPortBuf(node, portDef, false);
         _showTooltip(`<div class="tt-title">${portDef.label} BUFFER</div>${_portBufHtml(node, portDef)}`, e);
     });
     const renderPortTooltip = () => `<div class="tt-title">${portDef.label} BUFFER</div>${_portBufHtml(node, portDef)}`;
