@@ -6,7 +6,7 @@
 //  - Node levels 1-5 (sidebar arrows + in-place [+] upgrade)
 // ============================================================
 
-import { BUILDINGS, RECIPES, RECIPE_BY_ID, RESOURCES, KELPY_TIERS, resSlug, capacityCost } from './gamedata.js';
+import { BUILDINGS, RECIPES, RECIPE_BY_ID, RESOURCES, KELPY_TIERS, BALANCE, resSlug, capacityCost } from './gamedata.js';
 import { isBuildingUnlocked, unlockedRecipesFor, handRecipesFor, hasMilestone, completeMilestone, isRecipeUnlocked, getKelpyTier, advanceKelpyTier } from './progression.js';
 
 // ── Node definitions (built from gamedata BUILDINGS / RECIPES) ─
@@ -16,10 +16,10 @@ import { isBuildingUnlocked, unlockedRecipesFor, handRecipesFor, hasMilestone, c
 const RES_BY_SLUG = Object.fromEntries(RESOURCES.map(r => [resSlug(r.key), r.key]));
 const RES_BY_KEY  = Object.fromEntries(RESOURCES.map(r => [r.key, r]));
 
-// period: ticks per craft. The port moves `per` units every `period` ticks,
-// i.e. rate = per / period per tick.
-function _port(key, per, period = 1) {
-    return { id: resSlug(key), label: key.toUpperCase(), color: RES_BY_KEY[key]?.color || '#55ddbb', rate: per / period, per, period };
+// A recipe's `time` (ticks per craft) just divides its amounts: everything is
+// shown and moved per tick (3 wood / 2 ticks → ×1.5/t).
+function _port(key, qty, time = 1) {
+    return { id: resSlug(key), label: key.toUpperCase(), color: RES_BY_KEY[key]?.color || '#55ddbb', rate: qty / time };
 }
 function _cost(list) { return list.map(([id, qty]) => ({ id, qty })); }
 function _recipeLabel(r) { return `${r.inputs.map(([k]) => k).join(' + ')} → ${r.outputs.map(([k]) => k).join(' + ')}`; }
@@ -317,7 +317,7 @@ function _getLeveledDef(type, level, recipe = null) {
     const mult  = LEVEL_RATE_MULT[level - 1] || 1;
 
     // Levels multiply throughput. The power draw stays the same.
-    const scale   = p => ({ ...p, rate: (p.rate || 1) * mult, per: (p.per ?? p.rate ?? 1) * mult });
+    const scale   = p => p.rate === undefined ? p : ({ ...p, rate: p.rate * mult });
     const inputs  = base.inputs.map(p => p.id === 'energy' ? p : scale(p));
     const outputs = base.outputs.map(scale);
 
@@ -355,8 +355,9 @@ function _hideTooltip() {
 
 function _num(x) { return +(+x).toFixed(2); }
 function _portRateStr(portDef) {
-    const period = portDef.period || 1;
-    return period === 1 ? `×${_num(portDef.rate || 1)}/t` : `×${_num(portDef.per)}/${period}t`;
+    // Inventory and router ports have no rate of their own: the pipe sets it
+    if (portDef.rate === undefined) return `up to ×${connTransferRate}/t per pipe`;
+    return `×${_num(portDef.rate)}/t`;
 }
 
 function _nodeTooltipHtml(def, level, missingIds = []) {
@@ -466,12 +467,10 @@ function _isResourceKnown(res, discovered) {
     return RECIPES.some(r => isRecipeUnlocked(r) && r.outputs.some(([k]) => k === res.key));
 }
 
-// Inventories: 75% of the resource types known so far, plus what the Kelpy Core grants.
+// Inventories: a fixed starting number; only feeding the Kelpy Core adds more.
 export function inventoryLimit() {
-    const discovered = _getDiscovered ? _getDiscovered() : {};
-    const known = RESOURCES.filter(r => r.key !== 'Energy' && _isResourceKnown(r, discovered)).length;
-    const fed   = KELPY_TIERS.slice(0, getKelpyTier()).reduce((sum, t) => sum + t.inventories, 0);
-    return Math.ceil(0.75 * known) + fed;
+    const fed = KELPY_TIERS.slice(0, getKelpyTier()).reduce((sum, t) => sum + t.inventories, 0);
+    return BALANCE.inventoryBase + fed;
 }
 
 function _inventoryCount() { return nodes.filter(n => n.type === 'inventory').length; }
@@ -678,32 +677,51 @@ function _initNodeBufs(node) {
 // Phase 1: move resources along connections using per-port Buffer instances.
 // Each connection transfers up to connTransferRate from fromNode.bufs[fromPort]
 // into toNode.bufs[toPort]. Energy is handled via the global grid, not buffers.
-function _doConnectionTransfers() {
-    connections.forEach(conn => {
-        if (_resKey(conn.resourceId) === 'Energy') return;
-        const fromNode = nodes.find(n => n.id === conn.fromNode);
-        const toNode   = nodes.find(n => n.id === conn.toNode);
-        if (!fromNode || !toNode) return;
-        const fromBuf = fromNode.bufs?.[conn.fromPort];
-        const toBuf   = toNode.bufs?.[conn.toPort];
-        if (!fromBuf || !toBuf) return;
+function _doConnectionTransfers(onlyFrom = null) {
+    // Links leaving the same output port share it: each takes its part of what is
+    // there, and who goes first rotates every tick.
+    const groups = new Map();
+    for (const conn of connections) {
+        if (onlyFrom && !onlyFrom(conn)) continue;
+        const k = conn.fromNode + ':' + conn.fromPort;
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(conn);
+    }
+    _transferTurn++;
+    for (const group of groups.values()) {
+        const n = group.length, start = _transferTurn % n;
+        for (let i = 0; i < n; i++) _transferConn(group[(start + i) % n], n - i);
+    }
+}
+let _transferTurn = 0;
+let _maxedConns   = new Set();   // pipes that moved their full bandwidth this tick
 
-        // If the connection carries a known resource, take that specific resource.
-        // For generic connections (port ids like 'out_0' / 'inv_out'), take the first
-        // resource the receiver still has room for.
-        const connRes = RESOURCE_COLORS[_resKey(conn.resourceId)] ? _resKey(conn.resourceId) : null;
-        const share   = toBuf.perKey ? Infinity : _fairShare(toBuf, _wantedByNode(toNode));
-        const pred    = e => (!connRes || e.key === connRes) && toBuf.amountOf(e.key) < share && toBuf.room(e.key) > 0;
-        const entry   = fromBuf.peek().find(pred);   // first resource the receiver has room for, in order
-        if (!entry) return;
-        const taken   = fromBuf.takeKey(entry.key, Math.min(connTransferRate, share - toBuf.amountOf(entry.key), toBuf.room(entry.key)));
-        if (!taken) return;
-        fromBuf.toBack(entry.key);   // take turns, or a steady first resource blocks the rest forever
+function _transferConn(conn, sharers = 1) {
+    if (_resKey(conn.resourceId) === 'Energy') return;
+    const fromNode = nodes.find(n => n.id === conn.fromNode);
+    const toNode   = nodes.find(n => n.id === conn.toNode);
+    if (!fromNode || !toNode) return;
+    const fromBuf = fromNode.bufs?.[conn.fromPort];
+    const toBuf   = toNode.bufs?.[conn.toPort];
+    if (!fromBuf || !toBuf) return;
 
-        const actual = toBuf.put(taken.key, taken.amount);
-        if (actual < taken.amount) fromBuf.put(taken.key, taken.amount - actual); // put back remainder
-        if (actual > 0) _flashConnection(conn.id);
-    });
+    // A typed pipe carries its resource; a generic one (out_0, inv_out, ...) takes
+    // the first resource the receiver still has room for.
+    const connRes = RESOURCE_COLORS[_resKey(conn.resourceId)] ? _resKey(conn.resourceId) : null;
+    const share   = toBuf.perKey ? Infinity : _fairShare(toBuf, _wantedByNode(toNode));
+    const pred    = e => (!connRes || e.key === connRes) && toBuf.amountOf(e.key) < share && toBuf.room(e.key) > 0;
+    const entry   = fromBuf.peek().find(pred);
+    if (!entry) return;
+    const want    = Math.min(connTransferRate, share - toBuf.amountOf(entry.key), toBuf.room(entry.key), entry.amt / sharers);
+    const taken   = fromBuf.takeKey(entry.key, want);
+    if (!taken) return;
+    fromBuf.toBack(entry.key);   // take turns, or a steady first resource blocks the rest forever
+
+    const actual = toBuf.put(taken.key, taken.amount);
+    if (actual < taken.amount) fromBuf.put(taken.key, taken.amount - actual); // put back remainder
+    // Moved its whole bandwidth: the pipe, not the source, may be what limits the next machine
+    if (actual >= connTransferRate - 1e-9) _maxedConns.add(conn.id);
+    if (actual > 0) _flashConnection(conn.id);
 }
 
 // What a pipe ends up delivering: a Set of resource keys, or null for "anything".
@@ -753,12 +771,18 @@ function _flashConnection(connId) {
 
 export function tickNodeGraph() {
     if (!_allResources) return;
-    _doConnectionTransfers();
     const d = _allResources.dictionnary;
+    // Pipes, then routers, then the pipes leaving routers again: a machine pulls
+    // through a merger in the same tick (its buffer ← merger out ← merger inputs).
+    _maxedConns = new Set();
+    _doConnectionTransfers();
+    nodes.filter(n => ROUTER_DEFS[n.type]).forEach(n => _tickRouter(n));
+    _doConnectionTransfers(c => !!ROUTER_DEFS[nodes.find(n => n.id === c.fromNode)?.type]);
 
     // Energy grid, one step per tick:
-    //  1. every switched-on generator with fuel burns and produces (excess past capacity is lost)
-    //  2. every switched-on consumer draws its power, working or not
+    //  1. every switched-on generator burns the fuel it has (up to its rate) and makes
+    //     that share of its power; past the grid's capacity the excess is lost
+    //  2. every consumer that can work this tick draws its power; idle ones draw nothing
     //  3. if the pool can't cover the draw, nothing runs this tick, and if power
     //     was flowing last tick the breakers trip
     const energyRes = d['Energy'];
@@ -777,7 +801,7 @@ export function tickNodeGraph() {
     if (!grid.powered && _gridLive) _tripBreakers();
     _gridLive = grid.powered && grid.demand > 0;
 
-    [...nodes].filter(n => !_isGenerator(n.type)).forEach(node => _tickNode(node, d, grid));
+    [...nodes].filter(n => !_isGenerator(n.type) && !ROUTER_DEFS[n.type]).forEach(node => _tickNode(node, d, grid));
     _gridStats = { made: grid.made, used: grid.demand };
     _updateGridReadout();
 
@@ -788,25 +812,103 @@ export function tickNodeGraph() {
     }
 }
 
-// Power drawn this tick: every switched-on extractor or crafter, whether or not it works.
+// Power drawn this tick: only by an extractor or crafter that will work this tick.
 function _drawOf(node) {
-    if (node.off) return 0;
     const kind = BUILDINGS[node.type]?.kind;
     if (kind !== 'extractor' && kind !== 'crafter') return 0;
-    return _nodeDef(node).inputs.find(i => i.id === 'energy')?.rate || 0;
+    const def = _nodeDef(node);
+    if (_workCheck(node, def)) return 0;
+    return def.inputs.find(i => i.id === 'energy')?.rate || 0;
 }
 
+// Why an extractor / crafter can't work this tick ('' = it can). Power aside.
+function _workCheck(node, def) {
+    if (node.off) return 'switched off';
+    if (_isCrafter(node.type) && !node.recipe) return 'no recipe selected';
+    const required = def.inputs.filter(inp => inp.id !== 'energy' && !inp.optional);
+    if (!required.every(inp => connections.some(c => c.toNode === node.id && c.toPort === inp.id))) return 'input not connected';
+    const short = required.find(inp => !(node.bufs?.[inp.id]?.has(_resKey(inp.id), inp.rate || 1) ?? false));
+    if (short) {
+        const pipe = connections.find(c => c.toNode === node.id && c.toPort === short.id);
+        return pipe && _maxedConns.has(pipe.id) ? `PIPE-LIMITED: pipes carry ×${connTransferRate}/t, ${short.label} needs ×${_num(short.rate)}/t` : 'waiting for inputs';
+    }
+    // With two outputs, one having room is enough: the full one's excess is lost,
+    // so an unused byproduct (Ammonia) can't stop the line (Methane).
+    const hasRoom = def.outputs.length === 0 || def.outputs.some(out => (node.bufs?.[out.id]?.total ?? BUF_CAP) < BUF_CAP);
+    return hasRoom ? '' : 'output full';
+}
+
+// A generator burns whatever fuel it has, up to its rate, and makes that share of its power.
 function _tickGenerator(node, grid) {
     if (node.off) { _setNodeActive(node.id, false, 'switched off'); return; }
     const def  = _nodeDef(node);
     const fuel = def.inputs[0];
-    if (fuel && !(node.bufs?.[fuel.id]?.has(_resKey(fuel.id), fuel.rate) ?? false)) {
-        _setNodeActive(node.id, false, 'no fuel');
+    let part = 1;
+    if (fuel) {
+        const took = node.bufs?.[fuel.id]?.takeKey(_resKey(fuel.id), fuel.rate);
+        part = took ? took.amount / fuel.rate : 0;
+        if (!(part > 0)) { _setNodeActive(node.id, false, 'no fuel'); return; }
+    }
+    grid.made += (def.outputs[0]?.rate || 0) * part;
+    _setNodeActive(node.id, true, part < 0.999 ? `fuel ${Math.round(part * 100)}%: ${_num(fuel.rate * part)} of ×${_num(fuel.rate)}/t` : '');
+}
+
+// Mergers and splitters tick before the machines, between two pipe passes, so a
+// machine can pull through them in a single tick.
+function _tickRouter(node) {
+    // ── Merger: every input moves this tick (up to a pipe's worth each). The resource
+    // the output holds least of goes first: 75 iron + 0 tin → tin first.
+    if (node.type === 'merger') {
+        const outBuf = node.bufs?.['out'];
+        if (!outBuf) return;
+        let active = !outBuf.isEmpty();
+        const picks = [];
+        for (const port of ROUTER_DEFS.merger.inputs) {
+            const inBuf = node.bufs?.[port.id];
+            if (!inBuf || inBuf.isEmpty()) continue;
+            const e = inBuf.peek().filter(x => outBuf.room(x.key) > 0)
+                .sort((x, y) => outBuf.amountOf(x.key) - outBuf.amountOf(y.key))[0];
+            if (e) picks.push({ inBuf, key: e.key });
+        }
+        picks.sort((x, y) => outBuf.amountOf(x.key) - outBuf.amountOf(y.key));
+        for (const { inBuf, key } of picks) {
+            const taken = inBuf.takeKey(key, Math.min(connTransferRate, outBuf.room(key)));
+            if (!taken) continue;
+            inBuf.toBack(key);
+            const actual = outBuf.put(taken.key, taken.amount);
+            if (actual < taken.amount) inBuf.put(taken.key, taken.amount - actual);
+            if (actual > 0) active = true;
+        }
+        _setNodeActive(node.id, active);
         return;
     }
-    if (fuel) node.bufs[fuel.id].takeKey(_resKey(fuel.id), fuel.rate);
-    grid.made += def.outputs[0]?.rate || 0;
-    _setNodeActive(node.id, true);
+
+    if (node.type === 'splitter')     {
+        const inBuf = node.bufs?.['in'];
+        const outs  = connections.filter(c => c.fromNode === node.id);
+        if (!inBuf || inBuf.isEmpty() || !outs.length) { _setNodeActive(node.id, false); return; }
+        const n     = outs.length;
+        node._rrIdx = (node._rrIdx || 0) % n;
+        const rem   = 1;
+        let active  = false;
+        for (let i = 0; i < n; i++) {
+            const conn   = outs[(node._rrIdx + i) % n];
+            const outBuf = node.bufs?.[conn.fromPort];
+            if (!outBuf) continue;
+            const wanted = _wantedByConn(conn);
+            const entry  = inBuf.peek().find(e => (!wanted || wanted.has(e.key)) && outBuf.room(e.key) > 0);
+            if (!entry) continue;
+            const taken  = inBuf.takeKey(entry.key, Math.min(connTransferRate, outBuf.room(entry.key)));
+            if (!taken) continue;
+            inBuf.toBack(entry.key);
+            const actual = outBuf.put(taken.key, taken.amount);
+            if (actual < taken.amount) inBuf.put(taken.key, taken.amount - actual);
+            if (actual > 0) active = true;
+        }
+        node._rrIdx = (node._rrIdx + rem) % n;
+        _setNodeActive(node.id, active);
+        return;
+    }
 }
 
 function _tickNode(node, d, grid) {
@@ -873,68 +975,6 @@ function _tickNode(node, d, grid) {
         return;
     }
 
-    // ── Merger: round-robin over input buffers → output buffer ──
-    if (node.type === 'merger') {
-        const inPorts = ROUTER_DEFS.merger.inputs;   // in_0, in_1, in_2
-        const outBuf  = node.bufs?.['out'];
-        let active    = !!(outBuf && !outBuf.isEmpty());
-        if (outBuf) {
-            // Each resource has its own room in the output buffer, and the one the
-            // buffer holds least of goes first: 75 iron + 0 tin → take tin.
-            const n = inPorts.length;
-            node._rrIdx = (node._rrIdx || 0) % n;
-            let best = null;
-            for (let i = 0; i < n; i++) {
-                const idx   = (node._rrIdx + i) % n;
-                const inBuf = node.bufs?.[inPorts[idx].id];
-                if (!inBuf || inBuf.isEmpty()) continue;
-                for (const e of inBuf.peek()) {
-                    const have = outBuf.amountOf(e.key);
-                    if (outBuf.room(e.key) <= 0) continue;
-                    if (!best || have < best.have) best = { idx, inBuf, key: e.key, have };
-                }
-            }
-            if (best) {
-                const taken = best.inBuf.takeKey(best.key, Math.min(connTransferRate, outBuf.room(best.key)));
-                if (taken) {
-                    const actual = outBuf.put(taken.key, taken.amount);
-                    if (actual < taken.amount) best.inBuf.put(taken.key, taken.amount - actual);
-                    if (actual > 0) { active = true; node._rrIdx = (best.idx + 1) % n; }
-                }
-            }
-        }
-        _setNodeActive(node.id, active);
-        return;
-    }
-
-    // ── Splitter: proportional round-robin from input buffer → per-port output buffers ──
-    if (node.type === 'splitter') {
-        const inBuf = node.bufs?.['in'];
-        const outs  = connections.filter(c => c.fromNode === node.id);
-        if (!inBuf || inBuf.isEmpty() || !outs.length) { _setNodeActive(node.id, false); return; }
-        const n     = outs.length;
-        node._rrIdx = (node._rrIdx || 0) % n;
-        const rem   = 1;
-        let active  = false;
-        for (let i = 0; i < n; i++) {
-            const conn   = outs[(node._rrIdx + i) % n];
-            const outBuf = node.bufs?.[conn.fromPort];
-            if (!outBuf) continue;
-            const wanted = _wantedByConn(conn);
-            const entry  = inBuf.peek().find(e => (!wanted || wanted.has(e.key)) && outBuf.room(e.key) > 0);
-            if (!entry) continue;
-            const taken  = inBuf.takeKey(entry.key, Math.min(connTransferRate, outBuf.room(entry.key)));
-            if (!taken) continue;
-            inBuf.toBack(entry.key);
-            const actual = outBuf.put(taken.key, taken.amount);
-            if (actual < taken.amount) inBuf.put(taken.key, taken.amount - actual);
-            if (actual > 0) active = true;
-        }
-        node._rrIdx = (node._rrIdx + rem) % n;
-        _setNodeActive(node.id, active);
-        return;
-    }
-
     // ── Kelpy core: accumulates the current tier, then moves on to the next ──
     if (_isCore(node.type)) {
         const ready = def.inputs.length > 0 && def.inputs.every(inp =>
@@ -968,20 +1008,9 @@ function _tickNode(node, d, grid) {
     }
 
     // ── Generic factory: reads input port buffers, writes output port buffers ──
-    if (_isCrafter(node.type) && !node.recipe) { _setNodeActive(node.id, false, 'no recipe selected'); return; }
-
+    const blocked  = _workCheck(node, def);
     const required = def.inputs.filter(inp => inp.id !== 'energy' && !inp.optional);
-    const allConnected = required.every(inp => connections.some(c => c.toNode === node.id && c.toPort === inp.id));
-    if (!allConnected) { _setNodeActive(node.id, false, 'input not connected'); return; }
-
-    const hasInputs = required.every(inp => node.bufs?.[inp.id]?.has(_resKey(inp.id), inp.rate || 1) ?? false);
-    // With two outputs, one having room is enough: the full one's excess is lost,
-    // so an unused byproduct (Ammonia) can't stop the line (Methane).
-    const hasRoom = def.outputs.length === 0 || def.outputs.some(out =>
-        (node.bufs?.[out.id]?.total ?? BUF_CAP) < BUF_CAP
-    );
-
-    const canFire = grid.powered && hasInputs && hasRoom;
+    const canFire  = !blocked && grid.powered;
     if (canFire) {
         required.forEach(inp => node.bufs[inp.id].takeKey(_resKey(inp.id), inp.rate || 1));
         // Optional booster: used when available, multiplies the output
@@ -991,8 +1020,7 @@ function _tickNode(node, d, grid) {
         const mult = boosted ? BUILDINGS[node.type].boost[2] : 1;
         def.outputs.forEach(out => node.bufs[out.id].put(_resKey(out.id), (out.rate || 1) * mult));
     }
-    const why = !grid.powered ? 'NO POWER' : !hasInputs ? 'waiting for inputs' : !hasRoom ? 'output full' : '';
-    _setNodeActive(node.id, canFire, why);
+    _setNodeActive(node.id, canFire, blocked || (grid.powered ? '' : 'NO POWER'));
 }
 
 // Ports changed (Kelpy core tier, recipe): drop pipes to ports that no longer exist and redraw.
@@ -1024,15 +1052,17 @@ function _flushPortBuf(node, portDef, refund = true) {
 
 // Tooltip body for a port: reads node.bufs[portDef.id] directly.
 function _portBufHtml(node, portDef) {
-    const buf = node.bufs?.[portDef.id];
-    if (!buf) return `<ul><li>0 / ${BUF_CAP}</li><li style="opacity:0.5;font-size:0.85em">double-click to empty (destroys it)</li></ul>`;
+    const buf   = node.bufs?.[portDef.id];
+    const hint  = _isAccumulator(node.type) ? '' : '<li style="opacity:0.5;font-size:0.85em">double-click to empty (destroys it)</li>';
+    if (!buf) return `<ul><li>0 / ${BUF_CAP}</li>${hint}</ul>`;
     const total   = Math.round(buf.total);
-    const entries = buf.peek();
+    // Sorted by name: the queue order rotates every tick and would jump around
+    const entries = buf.peek().sort((a, b) => a.key.localeCompare(b.key));
     const detail  = entries.length > 1
         ? `<li style="opacity:0.7">${entries.map(e => `${e.key}: ${Math.round(e.amt)}`).join(' · ')}</li>`
         : '';
     const capTxt = buf.perKey ? `${buf.capacity} each resource` : buf.capacity;
-    return `<ul><li>${total} / ${capTxt}</li>${detail}<li style="opacity:0.5;font-size:0.85em">double-click to empty (destroys it)</li></ul>`;
+    return `<ul><li>${total} / ${capTxt}</li>${detail}${hint}</ul>`;
 }
 
 function _resKey(portId) {
@@ -1191,9 +1221,9 @@ function _renderSidebarItem(container, type) {
         depositBadge = `<span class="fsb-deposit ${noDeposit ? 'fsb-deposit-empty' : ''}">${count}</span>`;
     }
     if (type === 'inventory') {
-        const used = _inventoryCount(), limit = inventoryLimit();
-        noDeposit    = used >= limit;
-        depositBadge = `<span class="fsb-deposit ${noDeposit ? 'fsb-deposit-empty' : ''}" title="Inventories placed / allowed">${used}/${limit}</span>`;
+        const used = _inventoryCount(), limit = inventoryLimit(), left = Math.max(0, limit - used);
+        noDeposit    = left <= 0;
+        depositBadge = `<span class="fsb-deposit ${noDeposit ? 'fsb-deposit-empty' : ''}" title="Inventories left to place (${used} placed / ${limit} allowed). Feed the Kelpy Core for more.">${left}</span>`;
     }
 
     container.innerHTML = `
@@ -2076,7 +2106,7 @@ function _makePort(node, side, portDef) {
 
     const label = document.createElement('span');
     label.className = 'fn-port-label';
-    const rateText = portDef.rate !== undefined || portDef.period !== undefined
+    const rateText = portDef.rate !== undefined
         ? `<span class="fn-port-rate">${_portRateStr(portDef)}</span>` : '';
     label.innerHTML = `${portDef.label}${rateText ? '<br>' + rateText : ''}`;
 
@@ -2086,10 +2116,7 @@ function _makePort(node, side, portDef) {
     dot.addEventListener('click', (e) => { e.stopPropagation(); _handlePortClick(dot, node, side, portDef); });
     dot.addEventListener('dblclick', (e) => {
         e.stopPropagation();
-        if (_isAccumulator(node.type)) {
-            _showTooltip(`<div class="tt-title">${portDef.label}</div><p class="tt-desc">Can't flush: what goes in here stays in.</p>`, e);
-            return;
-        }
+        if (_isAccumulator(node.type)) return;   // milestone / Kelpy Core: what goes in stays in
         _flushPortBuf(node, portDef, false);
         _showTooltip(`<div class="tt-title">${portDef.label} BUFFER</div>${_portBufHtml(node, portDef)}`, e);
     });
@@ -2298,7 +2325,7 @@ function _setNodeActive(nodeId, active, reason = '') {
     const dot = document.getElementById(`node-status-${nodeId}`);
     if (!dot) return;
     dot.className = `fn-status ${active ? 'fn-status-active' : 'fn-status-inactive'}${reason === 'NO POWER' ? ' fn-status-nopower' : ''}`;
-    dot.title = active ? 'running' : (reason || 'inactive / missing inputs');
+    dot.title = active ? (reason || 'running') : (reason || 'inactive / missing inputs');
 }
 
 // ── Drag nodes ────────────────────────────────────────────────
@@ -2488,7 +2515,7 @@ function _askDistrictName(initial, initialColor, done) {
     swatches.forEach(b => b.addEventListener('click', () => { color = b.dataset.color; markPicked(); input.focus(); }));
     markPicked();
     const finish = () => { const v = input.value.trim(); overlay.remove(); if (v) done(v, color); };
-    overlay.querySelector('button').addEventListener('click', finish);
+    overlay.querySelector('.popup-close').addEventListener('click', finish);
     input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') finish();
         if (e.key === 'Escape') overlay.remove();

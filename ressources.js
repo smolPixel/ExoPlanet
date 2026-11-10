@@ -118,7 +118,7 @@ function _checkMilestones() {
     const d = all_resources.dictionnary;
     if (!_milestones.energy20 && d['Energy'].quantity >= 20) {
         _milestones.energy20 = true;
-        kelpy('Power is flowing. Every machine draws from this grid each tick. A TRANSFORMER (wood → biomass) feeding a BIOMASS BURNER will keep it running without you cranking.', 'info');
+        kelpy('Power is flowing. Every working machine draws from this grid. A TRANSFORMER (wood → biomass) feeding a BIOMASS BURNER will keep it running without you cranking.', 'info');
     }
     if (!_milestones.energy100 && d['Energy'].quantity >= 100) {
         _milestones.energy100 = true;

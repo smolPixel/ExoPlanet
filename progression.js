@@ -18,7 +18,7 @@ const PHASES = [
             'First priority: a KP-7 robot helper. It needs copper spools, iron plates and screws. Place its frame on the factory grid and pipe the parts in.',
             '⚠ A warning: right now, if you faint out there, no one is coming to get you. Watch your STAMINA and come back to REST before it runs out.',
             'Tip: click anything in the stockpile to work on it by hand. ⚡ ENERGY cranks the generator, WOOD and IRON ORE are gathered, and IRON BARS are made from iron ore you already hold.',
-            'Power: a TRANSFORMER turns wood into biomass, a BIOMASS BURNER turns biomass into power. Every machine that is switched on draws power every tick, working or not.',
+            'Power: a TRANSFORMER turns wood into biomass, a BIOMASS BURNER turns biomass into power. Burners run whenever they have fuel; machines draw power only on the ticks they work.',
         ],
     },
     {
@@ -212,6 +212,8 @@ function _initManualButton() {
 // Resource names are clickable: the manual greys out every row that doesn't use or make it.
 function _res(k) { return `<span class="bp-res" data-res="${k}">${k}</span>`; }
 function _fmtList(list) { return list.map(([k, q]) => `${q > 1 ? q + '× ' : ''}${_res(k)}`).join(' + '); }
+// Per tick, for recipes (a recipe's time divides its amounts)
+function _fmtRate(list, time = 1) { return list.map(([k, q]) => `${+(q / time).toFixed(2)}/t ${_res(k)}`).join(' + '); }
 function _rowRes(lists) { return lists.flat().map(([k]) => k).join('|'); }
 
 function _energyOf(r) { return r.energy ?? BUILDINGS[r.building].energy; }
@@ -235,13 +237,13 @@ function _openManual() {
         `<b>STAMINA</b> is your energy outside: exploring drains it, REST restores it. <b>MENTAL HP</b> drops in fights and when you faint, and low mental HP makes you worse at finding things.</div></div>`;
 
     html += `<div class="bp-group"><div class="bp-group-title">HOW POWER WORKS</div>` +
-        `<div class="bp-note">Every tick, each switched-on generator with fuel burns it and adds its power (past the grid's capacity, the excess is lost). Each switched-on Extractor or Production machine draws its power, whether it is working or not: switch off what you don't need. Inventories, Mergers, Splitters and the Kelpy Core are free. If power was flowing and the grid can't cover the draw, every machine shuts down until you restart it. Levels raise a machine's speed, not its draw. Slow recipes (ticks shown) keep drawing for every tick they take. The readout on the factory canvas shows what you make and use this tick.</div></div>`;
+        `<div class="bp-note">Every tick, each switched-on generator with fuel burns it and adds its power (past the grid's capacity, the excess is lost). A generator short on fuel burns what it has and makes that share of its power. Each Extractor or Production machine draws its power only on ticks it works (inputs ready, room for output). Inventories, Mergers, Splitters and the Kelpy Core are free. If power was flowing and the grid can't cover the draw, every machine shuts down until you restart it. Levels raise a machine's speed, not its draw. All rates are per tick. The readout on the factory canvas shows what you make and use this tick.</div></div>`;
 
     [['smelter', 'SMELTER'], ['transformer', 'TRANSFORMER'], ['assembler', 'ASSEMBLER']].forEach(([b, label]) => {
         html += `<div class="bp-group"><div class="bp-group-title">${BUILDINGS[b].icon} ${label}</div>`;
         RECIPES.filter(r => r.building === b).forEach(r => {
             html += isRecipeUnlocked(r)
-                ? `<div class="bp-row" data-res="${_rowRes([r.inputs, r.outputs])}"><span>${_fmtList(r.inputs)}</span><span class="bp-arrow">→</span><span class="bp-out">${_fmtList(r.outputs)}</span><span class="bp-dim">${_energyOf(r)} energy/t${r.time > 1 ? ` · ${r.time} ticks` : ''}</span></div>`
+                ? `<div class="bp-row" data-res="${_rowRes([r.inputs, r.outputs])}"><span>${_fmtRate(r.inputs, r.time)}</span><span class="bp-arrow">→</span><span class="bp-out">${_fmtRate(r.outputs, r.time)}</span><span class="bp-dim">${_energyOf(r)} energy/t</span></div>`
                 : locked;
         });
         if (b === 'transformer') html += `<div class="bp-note">Biomass → Methane + Ammonia keeps running when one output is full: the excess of the full one is vented, so you can ignore Ammonia.</div>`;

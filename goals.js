@@ -123,7 +123,8 @@ export function cycle_goal(goal) {
 function add_goals(dico_goals, x, player) {
     // FIX: if x is a string (from the Add button), wrap it in a new daily object
     if (typeof x === 'string') {
-        x = new daily(x, 'physical', 0.5);
+        // With dynamic difficulty on, values drift from 1 down: a new goal starts at full value
+        x = new daily(x, 'physical', dynSettings.enabled ? 1 : 0.5);
         dico_goals.push(x);
     }
 

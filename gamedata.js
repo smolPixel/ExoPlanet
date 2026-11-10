@@ -20,6 +20,7 @@ export const BALANCE = {
     spiritualFactor:       0.10,   // each Spiritual point above 1: +10% mental recovery, mental loss in fights divided by (1 + 0.1)
     socialPerkFactor:      0.02,   // each Social point above 1 adds +2% to KP-7's perk chance (base 10%)
     mapFindMult:           1.5,    // discovery multiplier once the full map is known
+    inventoryBase:         7,      // Inventories you may place before feeding the Kelpy Core
     foodDrainMult:         0.75,   // drain multiplier while Packaged Food is stocked
     foodTicksPerRation:    60,     // exploring ticks per Packaged Food eaten
     robotResupplyAt:       25,     // robot brings a ration when stamina drops below this
