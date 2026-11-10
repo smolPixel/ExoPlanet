@@ -149,7 +149,6 @@ function _updateRouterColors() {
 
 // ── Level scaling ─────────────────────────────────────────────
 const LEVEL_RATE_MULT     = [1, 1.5, 2, 3, 5];       // rate multiplier per level (index = level-1)
-const LEVEL_MAX_OUT_CONN  = [1, 2, 3, 4, 5];          // max outgoing connections per output port
 
 // Upgrading from level N → N+1 costs the building's own base cost times
 // UPGRADE_MULT, plus a newer material for that tier (index 0 = L1→L2).
@@ -313,7 +312,7 @@ export function refreshDeposits() { _renderSidebar(); _renderInventoryBar(); _re
 function _getLeveledDef(type, level, recipe = null) {
     if (ROUTER_DEFS[type]) return { ...ROUTER_DEFS[type] };
     const base  = _buildDef(type, recipe);
-    if (!_isLeveled(type)) return { ...base, maxConns: 1 };
+    if (!_isLeveled(type)) return { ...base };
     const mult  = LEVEL_RATE_MULT[level - 1] || 1;
 
     // Levels multiply throughput. The power draw stays the same.
@@ -326,7 +325,7 @@ function _getLeveledDef(type, level, recipe = null) {
     for (let l = 1; l < level; l++) upgrades.push(_upgradeCost(type, l));
     const cost = _mergeCosts([base.cost, ...upgrades]);
 
-    return { ...base, inputs, outputs, cost, maxConns: LEVEL_MAX_OUT_CONN[level - 1] || 1 };
+    return { ...base, inputs, outputs, cost };
 }
 
 function _nodeDef(node) {
@@ -375,7 +374,7 @@ function _nodeTooltipHtml(def, level, missingIds = []) {
         ? def.outputs.map(o => `<li>${o.label} ${_portRateStr(o)}</li>`).join('')
         : '<li>—</li>';
     const lvlStr = level
-        ? `<div class="tt-title">LEVEL</div><ul><li>L${level}/5 · ≤${LEVEL_MAX_OUT_CONN[level - 1]} out/port</li>` +
+        ? `<div class="tt-title">LEVEL</div><ul><li>L${level}/5</li>` +
           (level > 1 ? `<li>Cost includes every upgrade L1→L${level}</li>` : '') + `</ul>`
         : '';
     const about = `<div class="tt-title">${def.label}</div>` + (def.description ? `<p class="tt-desc">${def.description}</p>` : '');
@@ -678,25 +677,11 @@ function _initNodeBufs(node) {
 // Each connection transfers up to connTransferRate from fromNode.bufs[fromPort]
 // into toNode.bufs[toPort]. Energy is handled via the global grid, not buffers.
 function _doConnectionTransfers(onlyFrom = null) {
-    // Links leaving the same output port share it: each takes its part of what is
-    // there, and who goes first rotates every tick.
-    const groups = new Map();
-    for (const conn of connections) {
-        if (onlyFrom && !onlyFrom(conn)) continue;
-        const k = conn.fromNode + ':' + conn.fromPort;
-        if (!groups.has(k)) groups.set(k, []);
-        groups.get(k).push(conn);
-    }
-    _transferTurn++;
-    for (const group of groups.values()) {
-        const n = group.length, start = _transferTurn % n;
-        for (let i = 0; i < n; i++) _transferConn(group[(start + i) % n], n - i);
-    }
+    for (const conn of connections) if (!onlyFrom || onlyFrom(conn)) _transferConn(conn);
 }
-let _transferTurn = 0;
-let _maxedConns   = new Set();   // pipes that moved their full bandwidth this tick
+let _maxedConns = new Set();   // pipes that moved their full bandwidth this tick
 
-function _transferConn(conn, sharers = 1) {
+function _transferConn(conn) {
     if (_resKey(conn.resourceId) === 'Energy') return;
     const fromNode = nodes.find(n => n.id === conn.fromNode);
     const toNode   = nodes.find(n => n.id === conn.toNode);
@@ -712,7 +697,7 @@ function _transferConn(conn, sharers = 1) {
     const pred    = e => (!connRes || e.key === connRes) && toBuf.amountOf(e.key) < share && toBuf.room(e.key) > 0;
     const entry   = fromBuf.peek().find(pred);
     if (!entry) return;
-    const want    = Math.min(connTransferRate, share - toBuf.amountOf(entry.key), toBuf.room(entry.key), entry.amt / sharers);
+    const want    = Math.min(connTransferRate, share - toBuf.amountOf(entry.key), toBuf.room(entry.key));
     const taken   = fromBuf.takeKey(entry.key, want);
     if (!taken) return;
     fromBuf.toBack(entry.key);   // take turns, or a steady first resource blocks the rest forever
@@ -1753,6 +1738,13 @@ function _fixConnType(c) {
     else if (fromGeneric) c.resourceId = c.toPort;
 }
 
+// Remove the link on a port (each port holds at most one).
+function _unlinkPort(nodeId, portId, side) {
+    connections.filter(c => side === 'in' ? (c.toNode === nodeId && c.toPort === portId)
+                                          : (c.fromNode === nodeId && c.fromPort === portId))
+        .forEach(c => _deleteConnection(c.id, true));
+}
+
 function _clipConnectionThroughNode(conn, node, worldX, worldY) {
     const resource = _getConnResource(conn);
     const def      = _nodeDef(node);
@@ -1767,8 +1759,10 @@ function _clipConnectionThroughNode(conn, node, worldX, worldY) {
     const resA = (inPort.generic || inPort.id === 'inv_in') ? fromPort : inPort.id;
 
     _deleteConnection(conn.id, true);
+    _unlinkPort(node.id, inPort.id, 'in');
     connections.push({ id: nextId++, fromNode, fromPort, toNode: node.id, toPort: inPort.id, resourceId: resA });
     if (outPort) {
+        _unlinkPort(node.id, outPort.id, 'out');
         const resB = _isGenericInput(toNode, toPort) ? outPort.id : toPort;
         connections.push({ id: nextId++, fromNode: node.id, fromPort: outPort.id, toNode, toPort, resourceId: resB });
     }
@@ -1996,7 +1990,6 @@ function _renderNode(node) {
                 `<div class="tt-title">UPGRADE TO L${level + 1}</div><ul>${costHtml}</ul>` +
                 `<div class="tt-title">EFFECT</div><ul>` +
                 `<li>rate ×${nextMult} (was ×${LEVEL_RATE_MULT[level - 1]}), same power draw</li>` +
-                `<li>≤${LEVEL_MAX_OUT_CONN[level]} out/port (was ≤${LEVEL_MAX_OUT_CONN[level - 1]})</li>` +
                 `</ul>`,
                 e
             );
@@ -2151,13 +2144,10 @@ function _handlePortClick(dot, node, side, portDef) {
     }
     const resourceId = (toIsInventory || portDef.generic) ? pendingPort.resourceId : portDef.id;
 
-    // A new link replaces old ones: whatever fed this input, and, if the output is
-    // already at its level's link limit, its oldest link.
-    connections.filter(c => c.toNode === node.id && c.toPort === portDef.id).forEach(c => _deleteConnection(c.id, true));
-    const srcNode  = nodes.find(n => n.id === pendingPort.nodeId);
-    const maxConns = ROUTER_DEFS[srcNode?.type] ? 1 : (LEVEL_MAX_OUT_CONN[(srcNode?.level || 1) - 1] || 1);
-    const outLinks = connections.filter(c => c.fromNode === pendingPort.nodeId && c.fromPort === pendingPort.portId);
-    outLinks.slice(0, Math.max(0, outLinks.length - maxConns + 1)).forEach(c => _deleteConnection(c.id, true));
+    // One link per port: a new link replaces whatever fed this input and wherever
+    // this output went. Splitting and joining is what splitters and mergers are for.
+    _unlinkPort(node.id, portDef.id, 'in');
+    _unlinkPort(pendingPort.nodeId, pendingPort.portId, 'out');
 
     const conn = { id: nextId++, fromNode: pendingPort.nodeId, fromPort: pendingPort.portId,
                    toNode: node.id, toPort: portDef.id, resourceId };
@@ -2729,8 +2719,15 @@ export function load_factories(data) {
         _renderNode(n);  // calls _initNodeBufs which migrates old _inputBuf/_outputBuf
     });
     const ids = new Set(nodes.map(n => n.id));
+    // One link per port: older saves could have several on an output (levels allowed it)
+    const usedOut = new Set(), usedIn = new Set();
     (data.connections || []).filter(c => ids.has(c.fromNode) && ids.has(c.toNode))
-        .forEach(c => { connections.push(c); _fixConnType(c); _drawConnection(c); });
+        .forEach(c => {
+            const o = c.fromNode + ':' + c.fromPort, i = c.toNode + ':' + c.toPort;
+            if (usedOut.has(o) || usedIn.has(i)) return;
+            usedOut.add(o); usedIn.add(i);
+            connections.push(c); _fixConnType(c); _drawConnection(c);
+        });
     _updateRouterColors();
     districts = data.districts || [];
     Object.assign(_sidebarLevel, data.sidebarLevel || {});
