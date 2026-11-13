@@ -20,7 +20,13 @@ export const BALANCE = {
     spiritualFactor:       0.10,   // each Spiritual point above 1: +10% mental recovery, mental loss in fights divided by (1 + 0.1)
     socialPerkFactor:      0.02,   // each Social point above 1 adds +2% to KP-7's perk chance (base 10%)
     mapFindMult:           1.5,    // discovery multiplier once the full map is known
-    inventoryBase:         7,      // Inventories you may place before feeding the Kelpy Core
+    inventoryBase:         7,
+    storageCap:            1000,   // STORAGE capacity at L1 (× the level's rate multiplier)
+    // Machine wear: condition falls while a machine works and it stops at 0% until repaired
+    wearLifeTicks:         432000, // working ticks from 100% to 0% at Environmental 1 (~5 days)
+    envWearFactor:         0.15,   // each Environmental point above 1 divides wear by (1 + 0.15)
+    repairCostFrac:        0.3,    // a full repair costs this share of the machine's placement cost
+    kp7ActChance:          0.4,    // chance KP-7 does something when you complete a daily goal (+Social)      // Inventories you may place before feeding the Kelpy Core
     foodDrainMult:         0.75,   // drain multiplier while Packaged Food is stocked
     foodTicksPerRation:    60,     // exploring ticks per Packaged Food eaten
     robotResupplyAt:       25,     // robot brings a ration when stamina drops below this
@@ -97,7 +103,7 @@ export const RESOURCES = [
     { key: 'SuperComputer', icon: '⌘', color: '#55ffee', kind: 'item' },
     { key: 'Motor',         icon: '⚙', color: '#ccaa44', kind: 'item' },
     { key: 'Servo',         icon: '⛭', color: '#ddbb55', kind: 'item' },
-    { key: 'Armor Plate',   icon: '⛨', color: '#aab4c0', kind: 'item' },
+    { key: 'Reinforced Plate',   icon: '⛨', color: '#aab4c0', kind: 'item' },
     // Carried by the character
     { key: 'Packaged Food', icon: '▤', color: '#ffaa55', kind: 'consumable' },
     { key: 'Water Filter',  icon: '⛛', color: '#44aaff', kind: 'equipment' },
@@ -160,7 +166,7 @@ export const RECIPES = [
     { id: 'supercomputer',   building: 'assembler', unlock: 2, time: 8, energy: 40, inputs: [['Processor', 4], ['Circuit Board', 2], ['Glass', 1]], outputs: [['SuperComputer', 1]] },
     { id: 'motor',           building: 'assembler', unlock: 3, time: 5, energy: 100, inputs: [['Copper Spool', 4], ['Steel Beam', 2], ['Gold Wire', 1]], outputs: [['Motor', 1]] },
     { id: 'servo',           building: 'assembler', unlock: 3, time: 8, energy: 200, inputs: [['Motor', 1], ['Circuit Board', 2], ['Screws', 4]], outputs: [['Servo', 1]] },
-    { id: 'armor_plate',     building: 'assembler', unlock: 3, time: 6, energy: 140, inputs: [['Steel', 3], ['Bronze', 2]], outputs: [['Armor Plate', 1]] },
+    { id: 'reinforced_plate',     building: 'assembler', unlock: 3, time: 6, energy: 140, inputs: [['Steel', 3], ['Bronze', 2]], outputs: [['Reinforced Plate', 1]] },
 ];
 
 export const RECIPE_BY_ID = Object.fromEntries(RECIPES.map(r => [r.id, r]));
@@ -188,7 +194,7 @@ export const BUILDINGS = {
                           cost: [['Iron Plates', 80], ['Screws', 60]] },
     sand_excavator:     { kind: 'extractor', label: 'SAND EXCAVATOR',  icon: '🏜', section: 'raw', unlock: 2, extracts: 'Sand',       rate: 2, energy: 2,
                           cost: [['Steel Beam', 80], ['Screws', 60], ['Circuit Board', 10]] },
-    charcoal_scavenger: { kind: 'extractor', label: 'CHARCOAL PICKER', icon: '🔥', section: 'raw', unlock: 2, extracts: 'Charcoal',   rate: 1, energy: 1,
+    charcoal_scavenger: { kind: 'extractor', label: 'CHARCOAL DRONE', icon: '🔥', section: 'raw', unlock: 2, extracts: 'Charcoal',   rate: 1, energy: 1,
                           cost: [['Steel Beam', 60], ['Screws', 60]] },
     gold_drill:         { kind: 'extractor', label: 'GOLD DRILL',      icon: '✪', section: 'raw', unlock: 2, extracts: 'Gold',       rate: 1, energy: 6,
                           cost: [['Steel Beam', 120], ['Circuit Board', 20]] },
@@ -217,6 +223,8 @@ export const BUILDINGS = {
                    cost: [['Iron Bars', 40], ['Iron Plates', 20]], description: 'Bridge between pipes and the base stockpile. Limited: feed the Kelpy Core for more' },
     kelpy_core:  { kind: 'core', label: 'KELPY CORE', icon: '🪸', section: 'special', unlock: 0,
                    cost: [['Iron Plates', 30], ['Copper Spool', 20]], description: 'Feed Kelpy, one tier at a time. Each tier allows 2 more Inventories' },
+    storage:     { kind: 'storage', label: 'STORAGE', icon: '🛢', section: 'special', unlock: 1,
+                   cost: [['Iron Plates', 60], ['Screws', 40]], description: 'Holds anything piped in and passes it on, so a byproduct can pile up instead of stopping its line. Chains. Levels raise its capacity' },
 
     // Milestones — one-shot accumulators that end a phase
     robot_helper:   { kind: 'milestone', label: 'KP-7 ROBOT HELPER', icon: '🤖', section: 'milestone', unlock: 0, cost: [],
@@ -229,7 +237,7 @@ export const BUILDINGS = {
                       needs: [['SuperComputer', 2200]],
                       description: 'Kelpy core upgrade: clears the Exoarmor for construction. Ends P2.' },
     exoarmor:       { kind: 'milestone', label: 'EXOARMOR',          icon: '🦾', section: 'milestone', unlock: 3, cost: [],
-                      needs: [['Servo', 1300], ['Armor Plate', 2150], ['SuperComputer', 260]],
+                      needs: [['Servo', 1300], ['Reinforced Plate', 2150], ['SuperComputer', 260]],
                       description: 'Powered suit. Lets you jump the eastern canyon.' },
 };
 
@@ -286,7 +294,7 @@ export const ZONES = {
     north_sands: {
         name: 'NORTH SANDS', icon: '🏜', pos: [0, 1], visibleFrom: 2,
         distance: 2, difficulty: 1.5, findRate: 0.0015,
-        deposits: { 'Sand': 4, 'Wind Spot': 3 },
+        deposits: { 'Sand': 4, 'Iron Ore': 2, 'Wind Spot': 3 },
         encounter: { rate: 0.004, minPhase: 0 },
     },
     burned_forest: {
@@ -314,7 +322,7 @@ export const ZONES = {
         name: 'GOLD MINE', icon: '⛏', pos: [2, 0], visibleFrom: 2,
         distance: 3, difficulty: 2, findRate: 0.0015,
         dry: true,
-        deposits: { 'Gold': 3, 'Wind Spot': 2 },
+        deposits: { 'Gold': 3, 'Copper Ore': 2, 'Tin Ore': 2, 'Wind Spot': 2 },
         encounter: { rate: 0.007, minPhase: 0 },
     },
     canyon: {
@@ -340,6 +348,7 @@ export const TEASER_TILES = [
 export const ENEMIES = {
     lando:  { name: 'LANDO',  hp: 18, hit: 0.55, damage: [2, 6], counter: 'Sword',
               opener: 'A LANDO charges out of the brush!' },
-    beelos: { name: 'BEELOS', hp: 12, hit: 0.5,  damage: [3, 7], counter: 'Crossbow',
+    // reachOnly: it flies out of reach, so only the counter weapon can hit it
+    beelos: { name: 'BEELOS', hp: 12, hit: 0.5,  damage: [3, 7], counter: 'Crossbow', reachOnly: true,
               opener: 'A BEELOS dives from above!' },
 };

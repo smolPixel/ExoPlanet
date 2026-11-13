@@ -232,12 +232,12 @@ function _openManual() {
         `<b>PHYSICAL</b> — work speed by hand (units per tick), slower stamina drain when exploring, harder hits in fights.<br>` +
         `<b>MENTAL</b> — +${f('mentalFindFactor')}% chance per point to find deposits while exploring.<br>` +
         `<b>SPIRITUAL</b> — +${f('spiritualFactor')}% mental HP recovery per point while resting, and fights shake you less.<br>` +
-        `<b>SOCIAL</b> — +${f('socialPerkFactor')}% per point to the chance that KP-7 helps out when you complete a daily objective.<br>` +
-        `<b>ENVIRONMENTAL</b> — encounters out in the wild are rarer, ${f('envEncounterFactor')}% per point.<br>` +
+        `<b>SOCIAL</b> — +${f('socialPerkFactor')}% per point to the chance (base ${f('kp7ActChance')}%) that KP-7 helps out when you complete a daily objective: it repairs your most worn machine, or else brings resources or expands a storage.<br>` +
+        `<b>ENVIRONMENTAL</b> — encounters out in the wild are rarer, ${f('envEncounterFactor')}% per point, and machines wear ${f('envWearFactor')}% slower per point.<br>` +
         `<b>STAMINA</b> is your energy outside: exploring drains it, REST restores it. <b>MENTAL HP</b> drops in fights and when you faint, and low mental HP makes you worse at finding things.</div></div>`;
 
     html += `<div class="bp-group"><div class="bp-group-title">HOW POWER WORKS</div>` +
-        `<div class="bp-note">Every tick, each switched-on generator with fuel burns it and adds its power (past the grid's capacity, the excess is lost). A generator short on fuel burns what it has and makes that share of its power. Each Extractor or Production machine draws its power only on ticks it works (inputs ready, room for output). Inventories, Mergers, Splitters and the Kelpy Core are free. If power was flowing and the grid can't cover the draw, every machine shuts down until you restart it. Levels raise a machine's speed, not its draw. All rates are per tick. The readout on the factory canvas shows what you make and use this tick.</div></div>`;
+        `<div class="bp-note">Every tick, each switched-on generator with fuel burns it and adds its power (past the grid's capacity, the excess is lost). A generator short on fuel burns what it has and makes that share of its power. Each Extractor or Production machine draws its power only on ticks it works (inputs ready, room for output). Inventories, Mergers, Splitters and the Kelpy Core are free. If power was flowing and the grid can't cover the draw, every machine shuts down until you restart it. Levels raise a machine's speed, not its draw. All rates are per tick. Machines wear slowly while they work: nothing changes until 0%, then they stop until repaired (🔧 on the node). Every output needs room, so a byproduct you don't use stops its line: send it to a STORAGE. The readout on the factory canvas shows what you make and use this tick.</div></div>`;
 
     [['smelter', 'SMELTER'], ['transformer', 'TRANSFORMER'], ['assembler', 'ASSEMBLER']].forEach(([b, label]) => {
         html += `<div class="bp-group"><div class="bp-group-title">${BUILDINGS[b].icon} ${label}</div>`;

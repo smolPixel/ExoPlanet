@@ -1,10 +1,10 @@
 import { character } from "./character.js";
 import { daily, set_goals, Goals } from "./goals.js";
-import { init_factories, init_canvas_cancel, tickNodeGraph, save_factories, load_factories, upgradeRandomNode, setConnTransferRate, resetFactory, refreshDeposits, runSimulated } from "./factories.js";
+import { init_factories, init_canvas_cancel, tickNodeGraph, save_factories, load_factories, repairWorstNode, setConnTransferRate, resetFactory, refreshDeposits, runSimulated } from "./factories.js";
 import { init_upgrades, save_upgrades, load_upgrades, reset_upgrades } from "./upgrades.js";
 import { init_options, save_dyn_settings, load_dyn_settings } from "./options.js";
 import { handRecipesFor, init_progression, init_phase_overlay, fire_phase_entry, save_progression, load_progression, reset_progression, devSetPhase, getPhase, kelpy, showStoryOverlay } from "./progression.js";
-import { init_exploration, tickExploration, openExploreModal, onAssignmentChanged, describeExpedition, getDeposits, getDiscovered, consumeDeposit, refundDeposit, addDeposit, recallExpedition, save_exploration, load_exploration, reset_exploration, updateVitals, devSetStamina } from "./exploration.js";
+import { init_exploration, tickExploration, openExploreModal, onAssignmentChanged, describeExpedition, getDeposits, getDiscovered, consumeDeposit, refundDeposit, addDeposit, recallExpedition, save_exploration, load_exploration, reset_exploration, updateVitals, devSetStamina, devSetMental, devFight } from "./exploration.js";
 import { RESOURCES, SITES, BALANCE, resSlug } from "./gamedata.js";
 
 var player = new character();
@@ -636,6 +636,8 @@ function _initDevConsole() {
             devLog('  fillall               — set all resources to max capacity', 'dev-line-info');
             devLog('  phase <0-4>           — jump to a phase (completes earlier milestones)', 'dev-line-info');
             devLog('  stamina <0-100>       — set stamina', 'dev-line-info');
+            devLog('  mental <0-100>        — set mental HP', 'dev-line-info');
+            devLog('  fight <lando|beelos>  — start a fight now', 'dev-line-info');
             devLog('  reset                 — wipe the colony (keeps goals, tasks, stats)', 'dev-line-info');
             devLog('  tickspeed <ms>        — set tick interval in milliseconds (default 1000)', 'dev-line-info');
             devLog('  clear                 — clear console output', 'dev-line-info');
@@ -657,6 +659,19 @@ function _initDevConsole() {
             if (isNaN(p) || p < 0 || p > 4) { devLog('Usage: phase <0-4>', 'dev-line-err'); return; }
             devSetPhase(p);
             devLog(`OK: phase = ${getPhase()}`, 'dev-line-ok');
+            return;
+        }
+
+        if (cmd === 'mental') {
+            const v = parseFloat(parts[1]);
+            if (isNaN(v)) { devLog('Usage: mental <0-100>', 'dev-line-err'); return; }
+            devSetMental(v);
+            devLog(`OK: mental HP = ${v}`, 'dev-line-ok');
+            return;
+        }
+        if (cmd === 'fight') {
+            if (!devFight((parts[1] || '').toLowerCase())) { devLog('Usage: fight <lando|beelos>', 'dev-line-err'); return; }
+            devLog('OK: fight logged in the comms feed', 'dev-line-ok');
             return;
         }
 
@@ -786,8 +801,9 @@ window.onload = () => {
     });
     init_factories({
         allResources: all_resources, tryProduce, getDeposits, consumeDeposit, refundDeposit, getDiscovered, assignPlayer, pushMessage,
+        getStat: k => player[k],
     });
-    init_upgrades(all_resources, upgradeRandomNode, pushMessage, setConnTransferRate, player);
+    init_upgrades(all_resources, repairWorstNode, pushMessage, setConnTransferRate, player);
     init_phase_overlay();
     exo_planet.LoadGame({ catchUp: true });
     set_goals(dicoGoals, player);

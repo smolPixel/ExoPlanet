@@ -145,6 +145,7 @@ export function describeExpedition() {
 function _startExpedition(zoneId) {
     const z = ZONES[zoneId];
     if (!zoneStatus(zoneId).available) return;
+    if (mentalHealth <= 0) { _pushMessage?.('⚠ Mental HP at 0. REST before heading out again.', 'warning'); return; }
     _exp = { zone: zoneId, travelLeft: _travelTicks(z), foodTicks: 0, warned: false };
     if (_exp.travelLeft === 0) zoneVisited[zoneId] = true;
     _setAssignment?.('explore');
@@ -182,9 +183,9 @@ function _faint() {
 // A short fight, told RPG-style in one feed entry. Physical sets your hit chance
 // and damage, the matching weapon adds a lot (and may break), Spiritual softens
 // the mental toll. Losing — or running out of rounds — chases you home to rest.
-function _encounter(zone) {
+function _encounter(zone, forced = null) {
     const keys  = zone.enemies || Object.keys(ENEMIES);
-    const enemy = ENEMIES[keys[Math.floor(Math.random() * keys.length)]];
+    const enemy = ENEMIES[forced] || ENEMIES[keys[Math.floor(Math.random() * keys.length)]];
     const roll  = ([lo, hi]) => lo + Math.floor(Math.random() * (hi - lo + 1));
     const armed = _hasItem(enemy.counter);
     const phys  = Math.max(0, (_player?.physical || 1) - 1);
@@ -193,7 +194,9 @@ function _encounter(zone) {
     let hp = enemy.hp;
     const log = [enemy.opener];
     for (let round = 0; round < B.fightRounds && hp > 0 && stamina > 0; round++) {
-        if (Math.random() < hitChance) {
+        if (enemy.reachOnly && !armed) {
+            log.push(`It stays out of reach.`);
+        } else if (Math.random() < hitChance) {
             const dmg = roll(B.fistDamage) + Math.floor(phys) + (armed ? roll(B.weaponDamage) : 0);
             hp -= dmg;
             log.push(`You hit for ${dmg}${armed ? ` with the ${enemy.counter.toLowerCase()}` : ''}.`);
@@ -201,6 +204,7 @@ function _encounter(zone) {
             log.push('You miss.');
         }
         if (hp <= 0) break;
+        const outOfReach = enemy.reachOnly && !armed;
         if (Math.random() < enemy.hit) {
             const dmg = roll(enemy.damage);
             stamina = Math.max(0, stamina - dmg);
@@ -208,6 +212,7 @@ function _encounter(zone) {
         } else {
             log.push(`${enemy.name} misses.`);
         }
+        if (outOfReach) break;   // nothing to fight back with: run after its first dive
     }
     const won = hp <= 0;
     log.push(won ? `The ${enemy.name} flees.` : `You break off and run.`);
@@ -286,6 +291,12 @@ function _tickExpedition() {
     }
 
     if (stamina <= 0) { _faint(); return; }
+    // Mind spent: no point staying out, head home to rest
+    if (mentalHealth <= 0) {
+        _pushMessage?.('⚠ Mental HP depleted. You can\'t focus anymore. Heading home to rest.', 'warning');
+        _endExpedition('rest');
+        return;
+    }
 
     if (_exp.travelLeft > 0) {
         if (--_exp.travelLeft === 0) _arrive(zoneId, z);
@@ -369,6 +380,14 @@ export function recallExpedition() {
     if (_exp) _endExpedition('rest');
 }
 
+export function devSetMental(v) { mentalHealth = Math.max(0, Math.min(100, v)); updateVitals(); }
+// Dev: start a fight right here (in the current zone, or the inner plateau)
+export function devFight(enemyKey) {
+    if (!ENEMIES[enemyKey]) return false;
+    _encounter(ZONES[_exp?.zone] || ZONES.inner_plateau, enemyKey);
+    updateVitals();
+    return true;
+}
 export function devSetStamina(v) { stamina = Math.max(0, Math.min(100, v)); updateVitals(); }
 
 // ── Map modal (placeholder) ───────────────────────────────────

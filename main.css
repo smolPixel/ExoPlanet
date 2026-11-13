@@ -311,7 +311,7 @@ body {
 
 /* ── Factory nodes ── */
 .factory-node {
-    position: absolute; min-width: 155px;
+    position: absolute; min-width: 155px; width: max-content;   /* own size, never squeezed by the world edge */
     background: var(--bg-panel); border: 1px solid var(--border-bright);
     box-shadow: 0 0 12px rgba(0,0,0,0.6), inset 0 0 20px rgba(0,255,136,0.02);
     user-select: none; z-index: 10; transition: box-shadow 0.15s;
@@ -916,7 +916,7 @@ body.is-placing-copy, body.is-placing-copy * { cursor: copy !important; }
 
 /* ── Alpha: factory nodes ── */
 .fn-recipe-select {
-    display: block; width: calc(100% - 12px); margin: 4px 6px 0;
+    display: block; width: 143px; margin: 4px 6px 0;   /* fixed: the longest recipe name must not widen the node */
     background: var(--bg); color: var(--green); border: 1px solid var(--border-bright);
     font-family: var(--font-mono); font-size: 9px; padding: 2px; outline: none; cursor: pointer;
 }
@@ -1084,3 +1084,28 @@ body.is-placing-copy, body.is-placing-copy * { cursor: copy !important; }
     pointer-events: auto; cursor: nwse-resize;
     border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; color: var(--text-dim);
 }
+
+/* ── Wear, meters, finder ── */
+.fn-meter { position: relative; height: 13px; margin: 2px 6px 4px; border: 1px solid var(--border); background: var(--bg); }
+.fn-meter-fill { position: absolute; inset: 0 auto 0 0; background: rgba(0,255,136,0.25); transition: width 0.3s; }
+.fn-meter-text { position: relative; display: block; font-size: 8px; line-height: 11px; padding: 0 4px; color: var(--green); white-space: nowrap; }
+.fn-meter-low  .fn-meter-fill { background: rgba(255,170,0,0.35); }
+.fn-meter-low  .fn-meter-text { color: var(--amber); }
+.fn-meter-off  .fn-meter-text { color: var(--red); }
+.fn-meter-full .fn-meter-fill { background: rgba(255,51,85,0.35); }
+.fn-meter-full .fn-meter-text { color: var(--red); }
+.fn-cond { height: 2px; margin: 0 6px 2px; background: var(--border); }
+.fn-cond-fill { height: 100%; background: var(--green-dim); }
+.fn-cond-mid  { background: var(--amber); }
+.fn-cond-low, .fn-cond-broken { background: var(--red); }
+.fn-footer { gap: 4px; }
+.fn-repair-btn {
+    margin-right: auto; background: transparent; border: 1px solid var(--border-bright);
+    color: var(--text-dim); font-family: var(--font-mono); font-size: 8px; padding: 1px 5px; cursor: pointer;
+}
+.fn-repair-btn:hover { border-color: var(--amber); color: var(--amber); }
+.fsb-find-btn {
+    background: transparent; border: 1px solid var(--border-bright); color: var(--green-dim);
+    font-size: 11px; padding: 0 5px; cursor: pointer; margin-right: 4px;
+}
+.fsb-find-btn:hover { border-color: var(--green); color: var(--green); }

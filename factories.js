@@ -55,6 +55,11 @@ function _buildDef(type, recipeId = null) {
                 inputs:  [{ id: 'inv_in',  label: 'IN',  color: '#aa55ff' }],
                 outputs: [{ id: 'inv_out', label: 'OUT', color: '#aa55ff' }],
                 capacity: 100, description: b.description };
+        case 'storage':
+            return { ...base,
+                inputs:  [{ id: 'st_in',  label: 'IN',  color: '#c8a050', generic: true }],
+                outputs: [{ id: 'st_out', label: 'OUT', color: '#c8a050', generic: true }],
+                description: b.description };
         case 'core': {
             const tier = KELPY_TIERS[getKelpyTier()];
             return { ...base, inputs: tier ? tier.needs.map(([k, q]) => _port(k, q)) : [], outputs: [],
@@ -73,8 +78,12 @@ function _isMilestone(type) { return BUILDINGS[type]?.kind === 'milestone'; }
 function _isCore(type)      { return BUILDINGS[type]?.kind === 'core'; }
 function _isAccumulator(type) { return _isMilestone(type) || _isCore(type); }   // one-shot buffers: no flush, unique
 function _isGenerator(type) { return BUILDINGS[type]?.kind === 'generator'; }
+function _isStorage(type)   { return BUILDINGS[type]?.kind === 'storage'; }
+// Machines that wear out while they work (extractors, generators, crafters)
+function _wears(type) { const k = BUILDINGS[type]?.kind; return k === 'extractor' || k === 'generator' || k === 'crafter'; }
+function _storageCap(level) { return Math.round(BALANCE.storageCap * (LEVEL_RATE_MULT[(level || 1) - 1] || 1)); }
 function _isLeveled(type)   { return !!BUILDINGS[type] && !_isAccumulator(type); }
-function _canSwitchOff(type) { return !!BUILDINGS[type] && !_isAccumulator(type) && type !== 'inventory'; }
+function _canSwitchOff(type) { return !!BUILDINGS[type] && !_isAccumulator(type) && type !== 'inventory' && !_isStorage(type); }
 function _depositKey(type)  { return BUILDINGS[type]?.extracts ?? BUILDINGS[type]?.site; }
 function _defaultRecipe(type) { return _isCrafter(type) ? (unlockedRecipesFor(type)[0]?.id || null) : null; }
 
@@ -249,10 +258,12 @@ let _refundDeposit  = null;
 let _getDiscovered  = null;
 let _assignPlayer   = null;
 let _pushMessage    = null;
+let _getStat        = null;   // character stat getter (Environmental slows wear)
 
 // ── Init ─────────────────────────────────────────────────────
 
-export function init_factories({ allResources, tryProduce, getDeposits, consumeDeposit, refundDeposit, getDiscovered, assignPlayer, pushMessage }) {
+export function init_factories({ allResources, tryProduce, getDeposits, consumeDeposit, refundDeposit, getDiscovered, assignPlayer, pushMessage, getStat }) {
+    _getStat        = getStat || null;
     _allResources   = allResources;
     _tryProduce     = tryProduce;
     _getDeposits    = getDeposits    || (() => ({}));
@@ -644,8 +655,10 @@ function _initNodeBufs(node) {
     for (const port of allPorts) {
         const existing = node.bufs[port.id];
         // Milestone input ports hold exactly the amount they need
-        const cap = _isAccumulator(node.type) ? (port.rate || BUF_CAP) : BUF_CAP;
-        const perKey = port.id === 'inv_in' || !!ROUTER_DEFS[node.type];
+        const cap = _isAccumulator(node.type) ? (port.rate || BUF_CAP)
+                  : port.id === 'st_in'         ? _storageCap(node.level)
+                  : BUF_CAP;
+        const perKey = port.id === 'inv_in' || port.id === 'st_out' || !!ROUTER_DEFS[node.type];
         if (existing instanceof Buffer && existing.capacity === cap) { existing.perKey = perKey; continue; }
         node.bufs[port.id] = existing instanceof Buffer
             ? Buffer.fromJSON({ q: existing.peek(), cap })
@@ -679,7 +692,8 @@ function _initNodeBufs(node) {
 function _doConnectionTransfers(onlyFrom = null) {
     for (const conn of connections) if (!onlyFrom || onlyFrom(conn)) _transferConn(conn);
 }
-let _maxedConns = new Set();   // pipes that moved their full bandwidth this tick
+let _maxedConns    = new Set();   // pipes that moved their full bandwidth this tick
+let _movedThisTick = new Map();   // pipe id → amount moved so far this tick
 
 function _transferConn(conn) {
     if (_resKey(conn.resourceId) === 'Energy') return;
@@ -697,7 +711,11 @@ function _transferConn(conn) {
     const pred    = e => (!connRes || e.key === connRes) && toBuf.amountOf(e.key) < share && toBuf.room(e.key) > 0;
     const entry   = fromBuf.peek().find(pred);
     if (!entry) return;
-    const want    = Math.min(connTransferRate, share - toBuf.amountOf(entry.key), toBuf.room(entry.key));
+    // A pipe leaving a router gets a second pass each tick (same-tick pull): both
+    // passes together never carry more than the pipe's bandwidth.
+    const budget  = connTransferRate - (_movedThisTick.get(conn.id) || 0);
+    if (budget <= 1e-9) return;
+    const want    = Math.min(budget, share - toBuf.amountOf(entry.key), toBuf.room(entry.key));
     const taken   = fromBuf.takeKey(entry.key, want);
     if (!taken) return;
     fromBuf.toBack(entry.key);   // take turns, or a steady first resource blocks the rest forever
@@ -705,7 +723,9 @@ function _transferConn(conn) {
     const actual = toBuf.put(taken.key, taken.amount);
     if (actual < taken.amount) fromBuf.put(taken.key, taken.amount - actual); // put back remainder
     // Moved its whole bandwidth: the pipe, not the source, may be what limits the next machine
-    if (actual >= connTransferRate - 1e-9) _maxedConns.add(conn.id);
+    const moved = (_movedThisTick.get(conn.id) || 0) + actual;
+    _movedThisTick.set(conn.id, moved);
+    if (moved >= connTransferRate - 1e-9) _maxedConns.add(conn.id);
     if (actual > 0) _flashConnection(conn.id);
 }
 
@@ -760,6 +780,7 @@ export function tickNodeGraph() {
     // Pipes, then routers, then the pipes leaving routers again: a machine pulls
     // through a merger in the same tick (its buffer ← merger out ← merger inputs).
     _maxedConns = new Set();
+    _movedThisTick = new Map();
     _doConnectionTransfers();
     nodes.filter(n => ROUTER_DEFS[n.type]).forEach(n => _tickRouter(n));
     _doConnectionTransfers(c => !!ROUTER_DEFS[nodes.find(n => n.id === c.fromNode)?.type]);
@@ -806,9 +827,90 @@ function _drawOf(node) {
     return def.inputs.find(i => i.id === 'energy')?.rate || 0;
 }
 
+// A bar under the ports: generator output, storage fill. Only touches the DOM on change.
+function _updateMeter(node, frac, text, state = '') {
+    if (_simulating) return;
+    const el = document.getElementById(`node-meter-${node.id}`);
+    if (!el) return;
+    const key = `${Math.round(frac * 100)}|${text}|${state}`;
+    if (el.dataset.key === key) return;
+    el.dataset.key = key;
+    el.className = `fn-meter${state ? ' fn-meter-' + state : ''}`;
+    el.querySelector('.fn-meter-fill').style.width = `${Math.max(0, Math.min(1, frac)) * 100}%`;
+    el.querySelector('.fn-meter-text').textContent = text;
+}
+
+// ── Wear ──────────────────────────────────────────────────────
+// A machine loses condition on every tick it works; Environmental slows it. Nothing
+// changes until 0%, then it stops until repaired (REPAIR button, or KP-7).
+function _wear(node) {
+    if (!_wears(node.type)) return;
+    const env  = Math.max(0, (_getStat?.('environmental') || 1) - 1);
+    const loss = 100 / BALANCE.wearLifeTicks / (1 + BALANCE.envWearFactor * env);
+    const before = node.cond ?? 100;
+    node.cond = Math.max(0, before - loss);
+    if (Math.ceil(node.cond) !== Math.ceil(before)) _renderCond(node);
+    if (node.cond <= 0 && before > 0) _pushMessage?.(`🔧 ${_getAnyDef(node.type)?.label || node.type} broke down. Repair it to restart it.`, 'warning');
+}
+
+function _renderCond(node) {
+    if (_simulating) return;
+    const el = document.getElementById(`node-cond-${node.id}`);
+    if (!el) return;
+    const c = node.cond ?? 100;
+    el.style.width = `${c}%`;
+    el.className = `fn-cond-fill${c <= 0 ? ' fn-cond-broken' : c < 25 ? ' fn-cond-low' : c < 60 ? ' fn-cond-mid' : ''}`;
+    const btn = document.querySelector(`#node-${node.id} .fn-repair-btn`);
+    if (btn) btn.textContent = `🔧 ${Math.ceil(c)}%`;
+}
+
+// Repairing costs a share of the machine's placement cost, in proportion to the wear.
+function _repairCost(node) {
+    const worn = (100 - (node.cond ?? 100)) / 100;
+    if (worn <= 0) return [];
+    return _getLeveledDef(node.type, node.level || 1, node.recipe).cost
+        .map(c => ({ id: c.id, qty: Math.ceil(c.qty * BALANCE.repairCostFrac * worn) }))
+        .filter(c => c.qty > 0);
+}
+
+function _repairNode(node, e) {
+    const cost = _repairCost(node);
+    if (!cost.length) return;
+    const missing = _missingCost(cost);
+    if (missing.length) {
+        _showTooltip(_repairTooltipHtml(node, missing), e);
+        flashMissingResources(missing);
+        return;
+    }
+    _payCost(cost);
+    node.cond = 100;
+    _renderCond(node);
+    _showTooltip(_repairTooltipHtml(node), e);
+}
+
+function _repairTooltipHtml(node, missing = []) {
+    const cost = _repairCost(node);
+    const list = cost.map(c => `<li${missing.includes(c.id) ? ' class="tt-missing"' : ''}>${c.id} ×${c.qty}</li>`).join('');
+    return `<div class="tt-title">CONDITION ${Math.ceil(node.cond ?? 100)}%</div>` +
+        `<p class="tt-desc">Wears while it works and stops at 0%. Higher Environmental slows wear; KP-7 repairs the most worn machine sometimes.</p>` +
+        (cost.length ? `<div class="tt-title">REPAIR COST</div><ul>${list}</ul>` : '<ul><li>No repair needed</li></ul>');
+}
+
+// KP-7 perk: fully repair the most worn machine, if one is below `below`%.
+export function repairWorstNode(below = 90) {
+    const worst = nodes.filter(n => _wears(n.type) && (n.cond ?? 100) < below)
+        .sort((a, b) => (a.cond ?? 100) - (b.cond ?? 100))[0];
+    if (!worst) return null;
+    const was = Math.ceil(worst.cond ?? 100);
+    worst.cond = 100;
+    _renderCond(worst);
+    return `${_getAnyDef(worst.type)?.label || worst.type} (was ${was}%)`;
+}
+
 // Why an extractor / crafter can't work this tick ('' = it can). Power aside.
 function _workCheck(node, def) {
     if (node.off) return 'switched off';
+    if ((node.cond ?? 100) <= 0) return 'BROKEN: repair it';
     if (_isCrafter(node.type) && !node.recipe) return 'no recipe selected';
     const required = def.inputs.filter(inp => inp.id !== 'energy' && !inp.optional);
     if (!required.every(inp => connections.some(c => c.toNode === node.id && c.toPort === inp.id))) return 'input not connected';
@@ -817,25 +919,31 @@ function _workCheck(node, def) {
         const pipe = connections.find(c => c.toNode === node.id && c.toPort === short.id);
         return pipe && _maxedConns.has(pipe.id) ? `PIPE-LIMITED: pipes carry ×${connTransferRate}/t, ${short.label} needs ×${_num(short.rate)}/t` : 'waiting for inputs';
     }
-    // With two outputs, one having room is enough: the full one's excess is lost,
-    // so an unused byproduct (Ammonia) can't stop the line (Methane).
-    const hasRoom = def.outputs.length === 0 || def.outputs.some(out => (node.bufs?.[out.id]?.total ?? BUF_CAP) < BUF_CAP);
-    return hasRoom ? '' : 'output full';
+    // Every output needs room: a full byproduct (Ammonia) stops the line until it
+    // is used or sent to a STORAGE.
+    const full = def.outputs.find(out => (node.bufs?.[out.id]?.total ?? BUF_CAP) >= BUF_CAP);
+    return full ? `output full: ${full.label}` : '';
 }
 
 // A generator burns whatever fuel it has, up to its rate, and makes that share of its power.
 function _tickGenerator(node, grid) {
-    if (node.off) { _setNodeActive(node.id, false, 'switched off'); return; }
     const def  = _nodeDef(node);
+    const max  = def.outputs[0]?.rate || 0;
+    const stop = (why) => { _setNodeActive(node.id, false, why); _updateMeter(node, 0, `⚡ 0 / ${_num(max)} · ${why}`, 'off'); };
+    if (node.off) { stop('switched off'); return; }
+    if ((node.cond ?? 100) <= 0) { stop('BROKEN: repair it'); return; }
     const fuel = def.inputs[0];
     let part = 1;
     if (fuel) {
         const took = node.bufs?.[fuel.id]?.takeKey(_resKey(fuel.id), fuel.rate);
         part = took ? took.amount / fuel.rate : 0;
-        if (!(part > 0)) { _setNodeActive(node.id, false, 'no fuel'); return; }
+        if (!(part > 0)) { stop('no fuel'); return; }
     }
-    grid.made += (def.outputs[0]?.rate || 0) * part;
-    _setNodeActive(node.id, true, part < 0.999 ? `fuel ${Math.round(part * 100)}%: ${_num(fuel.rate * part)} of ×${_num(fuel.rate)}/t` : '');
+    grid.made += max * part;
+    _wear(node);
+    const low = part < 0.999;
+    _setNodeActive(node.id, true, low ? `fuel ${Math.round(part * 100)}%: ${_num(fuel.rate * part)} of ×${_num(fuel.rate)}/t` : '');
+    _updateMeter(node, part, `⚡ ${_num(max * part)} / ${_num(max)}${low ? ` · ${Math.round(part * 100)}%: short on fuel` : ''}`, low ? 'low' : '');
 }
 
 // Mergers and splitters tick before the machines, between two pipe passes, so a
@@ -960,6 +1068,26 @@ function _tickNode(node, d, grid) {
         return;
     }
 
+    // ── Storage: everything piped in waits in the big IN buffer, and moves to OUT
+    // (one slot per resource) as fast as it is taken away ──
+    if (_isStorage(node.type)) {
+        const inBuf = node.bufs?.st_in, outBuf = node.bufs?.st_out;
+        let moved = false;
+        if (inBuf && outBuf) {
+            // Only stage at OUT what can leave: with nothing linked, it all stays in the store
+            if (connections.some(c => c.fromNode === node.id)) for (const { key } of inBuf.peek()) {
+                const t = inBuf.takeKey(key, outBuf.room(key));
+                if (!t) continue;
+                outBuf.put(t.key, t.amount);
+                moved = true;
+            }
+            const held = inBuf.total + outBuf.total;
+            _updateMeter(node, held / inBuf.capacity, `${Math.round(held)} / ${inBuf.capacity}`, inBuf.total >= inBuf.capacity ? 'full' : '');
+        }
+        _setNodeActive(node.id, moved || !(outBuf?.isEmpty() ?? true));
+        return;
+    }
+
     // ── Kelpy core: accumulates the current tier, then moves on to the next ──
     if (_isCore(node.type)) {
         const ready = def.inputs.length > 0 && def.inputs.every(inp =>
@@ -997,6 +1125,7 @@ function _tickNode(node, d, grid) {
     const required = def.inputs.filter(inp => inp.id !== 'energy' && !inp.optional);
     const canFire  = !blocked && grid.powered;
     if (canFire) {
+        _wear(node);
         required.forEach(inp => node.bufs[inp.id].takeKey(_resKey(inp.id), inp.rate || 1));
         // Optional booster: used when available, multiplies the output
         const boost = def.inputs.find(inp => inp.optional);
@@ -1223,8 +1352,11 @@ function _renderSidebarItem(container, type) {
                 <span class="fsb-lvl-badge">L${level}</span>
                 <button class="fsb-lvl-btn fsb-lvl-up" ${level >= 5 ? 'disabled' : ''}>▶</button>
             </div>` : ''}
+            ${type === 'inventory' && _inventoryCount() ? `<button class="fsb-find-btn" title="Show your Inventories one by one">⌖</button>` : ''}
             <button class="fsb-place-btn" ${noDeposit ? 'disabled' : ''}>PLACE</button>
         </div>`;
+
+    container.querySelector('.fsb-find-btn')?.addEventListener('click', e => { e.stopPropagation(); _findNext('inventory'); });
 
     container.querySelector('.fsb-lvl-dn')?.addEventListener('click', e => {
         e.stopPropagation();
@@ -1295,6 +1427,25 @@ function _initCanvas() {
     canvas.appendChild(recenterBtn);
 
     _applyTransform();
+}
+
+// Center the view on the next node of a type (cycling) and flash it.
+let _findIdx = -1;
+function _findNext(type) {
+    const list = nodes.filter(n => n.type === type).sort((a, b) => a.id - b.id);
+    if (!list.length) return;
+    _findIdx = (_findIdx + 1) % list.length;
+    const n  = list[_findIdx];
+    const el = document.getElementById(`node-${n.id}`);
+    const r  = document.getElementById('factory-canvas')?.getBoundingClientRect();
+    if (!el || !r) return;
+    vpX = r.width  / 2 - (n.x + el.offsetWidth  / 2) * vpZoom;
+    vpY = r.height / 2 - (n.y + el.offsetHeight / 2) * vpZoom;
+    _applyTransform();
+    el.classList.remove('fn-flash');
+    void el.offsetWidth;
+    el.classList.add('fn-flash');
+    setTimeout(() => el.classList.remove('fn-flash'), 1500);
 }
 
 function _applyTransform() {
@@ -1896,7 +2047,10 @@ function _upgradeNode(nodeId, e) {
     }
 
     node.level = level + 1;
-    _sidebarLevel[node.type] = node.level;   // new default for this building until changed
+    // New default for this building, but only if a fresh one at that level could be
+    // paid for at all: every material's cost must fit within its storage capacity
+    const placeCost = _getLeveledDef(node.type, node.level, _defaultRecipe(node.type)).cost;
+    if (placeCost.every(c => d[c.id] && c.qty <= d[c.id].capacity)) _sidebarLevel[node.type] = node.level;
     _renderSidebar();
 
     const el = document.getElementById(`node-${node.id}`);
@@ -1968,10 +2122,39 @@ function _renderNode(node) {
 
     el.appendChild(ports);
 
-    // Footer with upgrade button (only for leveled nodes below max level)
-    if (leveled && level < 5) {
+    // Meter: generator output against its max, storage fill
+    if (_isGenerator(node.type) || _isStorage(node.type)) {
+        const meter = document.createElement('div');
+        meter.className = 'fn-meter';
+        meter.id = `node-meter-${node.id}`;
+        meter.innerHTML = '<div class="fn-meter-fill"></div><span class="fn-meter-text"></span>';
+        el.appendChild(meter);
+    }
+    // Condition bar (machines that wear)
+    if (_wears(node.type)) {
+        const cond = document.createElement('div');
+        cond.className = 'fn-cond';
+        cond.innerHTML = `<div class="fn-cond-fill" id="node-cond-${node.id}"></div>`;
+        el.appendChild(cond);
+    }
+
+    // Footer: repair (machines that wear), upgrade (below max level)
+    if ((leveled && level < 5) || _wears(node.type)) {
         const footer = document.createElement('div');
         footer.className = 'fn-footer';
+        el.appendChild(footer);
+        if (_wears(node.type)) {
+            const repairBtn = document.createElement('button');
+            repairBtn.className = 'fn-repair-btn';
+            repairBtn.addEventListener('click', (e) => { e.stopPropagation(); _repairNode(node, e); });
+            repairBtn.addEventListener('mouseenter', (e) => { e.stopPropagation(); _setHoveredTooltip(() => _repairTooltipHtml(node)); _showTooltip(_repairTooltipHtml(node), e); });
+            repairBtn.addEventListener('mousemove', _moveTooltip);
+            repairBtn.addEventListener('mouseleave', () => { _clearHoveredTooltip(); _hideTooltip(); });
+            footer.appendChild(repairBtn);
+        }
+    }
+    if (leveled && level < 5) {
+        const footer = el.querySelector('.fn-footer');
 
         const upgradeBtn = document.createElement('button');
         upgradeBtn.className = 'fn-upgrade-btn';
@@ -1989,7 +2172,9 @@ function _renderNode(node) {
             _showTooltip(
                 `<div class="tt-title">UPGRADE TO L${level + 1}</div><ul>${costHtml}</ul>` +
                 `<div class="tt-title">EFFECT</div><ul>` +
-                `<li>rate ×${nextMult} (was ×${LEVEL_RATE_MULT[level - 1]}), same power draw</li>` +
+                (_isStorage(node.type)
+                    ? `<li>capacity ${_storageCap(level + 1)} (was ${_storageCap(level)})</li>`
+                    : `<li>rate ×${nextMult} (was ×${LEVEL_RATE_MULT[level - 1]}), same power draw</li>`) +
                 `</ul>`,
                 e
             );
@@ -1998,11 +2183,11 @@ function _renderNode(node) {
         upgradeBtn.addEventListener('mouseleave', _hideTooltip);
 
         footer.appendChild(upgradeBtn);
-        el.appendChild(footer);
     }
 
     _applyNodeColor(el, ROUTER_DEFS[node.type] ? '#55ddbb' : _nodeColor(node.type));
     world.appendChild(el);
+    _renderCond(node);
 
     header.querySelector('.fn-delete').addEventListener('click', (e) => {
         e.stopPropagation();
@@ -2070,7 +2255,10 @@ function _setNodeRecipe(node, recipeId) {
     };
     connections.filter(c => c.toNode === node.id || c.fromNode === node.id).forEach(c => {
         const incoming = c.toNode === node.id;
-        const idx      = (incoming ? oldIns : oldOuts).indexOf(incoming ? c.toPort : c.fromPort);
+        const myPort   = incoming ? c.toPort : c.fromPort;
+        // Same resource on both recipes (wood into charcoal → wood into biomass): keep as is
+        if ((incoming ? newIns : newOuts).includes(myPort)) return;
+        const idx      = (incoming ? oldIns : oldOuts).indexOf(myPort);
         const newPort  = (incoming ? newIns : newOuts)[idx];
         const otherOk  = incoming ? isGenericEnd(c.fromNode, c.fromPort) : isGenericEnd(c.toNode, c.toPort);
         const taken    = incoming && connections.some(o => o !== c && o.toNode === node.id && o.toPort === newPort);
@@ -2333,8 +2521,36 @@ function _makeDraggable(el, node) {
         group = (_selected.has(node.id) ? nodes.filter(n => _selected.has(n.id)) : [node])
             .map(n => ({ n, x: n.x, y: n.y, el: document.getElementById(`node-${n.id}`) }));
         el.style.zIndex = 100;
+        lastMove = e;
+        _edgePanLoop();
         e.preventDefault();
     });
+
+    // Held near the canvas edge, the view pans slowly and the dragged nodes follow
+    const EDGE = 48, PAN_MAX = 7;   // px from the edge, px per frame at the very edge
+    const _edgePanLoop = () => {
+        if (!dragging) return;
+        const r = document.getElementById('factory-canvas')?.getBoundingClientRect();
+        if (r && lastMove) {
+            const push = (d) => d < EDGE ? PAN_MAX * (1 - Math.max(0, d) / EDGE) : 0;
+            const dx = push(lastMove.clientX - r.left) - push(r.right - lastMove.clientX);
+            const dy = push(lastMove.clientY - r.top)  - push(r.bottom - lastMove.clientY);
+            if (dx || dy) {
+                vpX += dx; vpY += dy; _applyTransform();
+                startX += dx; startY += dy;   // the mouse now points further into the world
+                _moveGroup(lastMove);
+            }
+        }
+        requestAnimationFrame(_edgePanLoop);
+    };
+    const _moveGroup = (ev) => {
+        group.forEach(g => {
+            g.n.x = g.x + (ev.clientX - startX) / vpZoom;
+            g.n.y = g.y + (ev.clientY - startY) / vpZoom;
+            if (g.el) { g.el.style.left = g.n.x + 'px'; g.el.style.top = g.n.y + 'px'; }
+        });
+        _scheduleConnRedraw(group.map(g => g.n.id));
+    };
 
     // Mouse moves are batched into one update per frame
     let lastMove = null, frame = 0;
@@ -2346,12 +2562,7 @@ function _makeDraggable(el, node) {
             frame = 0;
             if (!dragging || !lastMove) return;
             const ev = lastMove;
-            group.forEach(g => {
-                g.n.x = g.x + (ev.clientX - startX) / vpZoom;
-                g.n.y = g.y + (ev.clientY - startY) / vpZoom;
-                if (g.el) { g.el.style.left = g.n.x + 'px'; g.el.style.top = g.n.y + 'px'; }
-            });
-            _scheduleConnRedraw(group.map(g => g.n.id));
+            _moveGroup(ev);
             if (group.length > 1) return;
             const worldX = node.x + el.offsetWidth  / 2;
             const worldY = node.y + el.offsetHeight / 2;

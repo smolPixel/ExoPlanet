@@ -10,7 +10,7 @@ import { flashMissingResources } from './factories.js';
 export const DEFAULT_CONN_RATE = 2;
 
 let _allResources        = null;
-let _upgradeRandomNode   = null;
+let _repairWorstNode     = null;
 let _pushMessage         = null;
 let _setConnTransferRate = null;
 let _player              = null;
@@ -39,10 +39,10 @@ const _owned = { conduit: 0 };  // conduit = current level (0 = not purchased)
 
 // ── Init ─────────────────────────────────────────────────────
 
-export function init_upgrades(allResources, upgradeRandomNodeFn, pushMessageFn, setConnTransferRateFn, player) {
+export function init_upgrades(allResources, repairWorstNodeFn, pushMessageFn, setConnTransferRateFn, player) {
     _allResources        = allResources;
     _player              = player;
-    _upgradeRandomNode   = upgradeRandomNodeFn;
+    _repairWorstNode     = repairWorstNodeFn;
     _pushMessage         = pushMessageFn;
     _setConnTransferRate = setConnTransferRateFn;
     _renderUpgradesBar();
@@ -203,22 +203,19 @@ function _buyUpgrade(id) {
 
 export function onTaskComplete() {
     if (!hasMilestone('robot_helper') || !_allResources) return;
-    // 10% chance, +socialPerkFactor per Social point above 1
+    // KP-7 acts on 40% of completed goals, +socialPerkFactor per Social point above 1
     const social = Math.max(0, (_player?.social_emotional || 1) - 1);
-    if (Math.random() >= 0.1 + BALANCE.socialPerkFactor * social) return;
+    if (Math.random() >= BALANCE.kp7ActChance + BALANCE.socialPerkFactor * social) return;
 
-    const roll = Math.random();
+    // First job: the most worn machine, if any is below 90%
+    const repaired = _repairWorstNode?.(90);
+    if (repaired) {
+        _pushMessage?.(`🤖 KP-7: Repaired ${repaired}.`, 'milestone');
+        return;
+    }
 
-    if (roll < 0.34) {
-        // Upgrade a random facility
-        const result = _upgradeRandomNode?.();
-        if (result) {
-            _pushMessage?.(`🤖 KP-7: Upgraded ${result}.`, 'milestone');
-        } else {
-            _pushMessage?.('🤖 KP-7: All facilities at max level — running diagnostics.', 'info');
-        }
-
-    } else if (roll < 0.67) {
+    // Otherwise, half the time resources, half the time more storage
+    if (Math.random() < 0.5) {
         // Deposit a random raw resource that has been discovered
         const disc = getDiscovered();
         const keys = RESOURCES.filter(r => r.kind === 'raw' && disc[r.key]).map(r => r.key);
@@ -236,8 +233,10 @@ export function onTaskComplete() {
         }
 
     } else {
-        // Expand a random inventory slot
-        const keys = Object.keys(_allResources.dictionnary);
+        // Expand the storage of a random resource you actually have
+        const all  = Object.keys(_allResources.dictionnary);
+        const held = all.filter(k => _allResources.dictionnary[k].quantity > 0);
+        const keys = held.length ? held : all;
         const key  = keys[Math.floor(Math.random() * keys.length)];
         const res  = _allResources.dictionnary[key];
         res.capacity *= 2;
