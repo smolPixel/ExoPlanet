@@ -89,7 +89,7 @@ export const KELPY = {
 // Revealed one at a time while surveying a zone (zone id → lines)
 export const ZONE_LORE = {
     abandoned_village: [
-        'This is likely an alien village, but it seems abandoned... And... primitive. They probably fed from the fire that destroyed the region',
+        'This is likely an alien village, but it seems abandoned... And... primitive. They probably fled from the fire that destroyed the region',
         'These carvings are probably depictions of whatever divinity they worship. How barbaric...',
         'uh... Seems like they at least knew how to process metal, given the tools they have. ',
     ],
