@@ -90,7 +90,6 @@ export function completeMilestone(id) {
     _milestones[id] = true;
     const label = BUILDINGS[id]?.label || id;
     _pushMessage?.(SYSTEM.milestoneDone(BUILDINGS[id]?.icon || '★', label), 'milestone');
-    if (id === 'exoarmor') kelpy(KELPY.exoarmorDone);
     if (MILESTONE_ADVANCES[id] !== undefined) _setPhase(MILESTONE_ADVANCES[id]);
     else _onChange?.();
 }

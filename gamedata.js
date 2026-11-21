@@ -31,7 +31,6 @@ export const BALANCE = {
     foodTicksPerRation:    60,     // exploring ticks per Packaged Food eaten
     robotResupplyAt:       25,     // robot brings a ration when stamina drops below this
     robotResupplyStamina:  8,
-    lowStaminaWarn:        30,
     faintMental:           15,
     restStamina:           0.4,
     restMental:            0.08,   // mental HP back per tick of rest: ~5x slower than stamina

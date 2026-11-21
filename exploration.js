@@ -26,13 +26,11 @@ let zoneTicks  = {};   // zoneId → ticks spent surveying (lore / final zones)
 let zoneLore   = {};   // zoneId → lore entries revealed
 let zoneVisited = {};  // zoneId → true once the character has been there
 
-// Current expedition: { zone, travelLeft, foodTicks, warned }
+// Current expedition: { zone, travelLeft, foodTicks }
 let _exp = null;
 
 // One-shot Kelpy hints
 let _hints = {};
-
-// First-find lines live in dialog.js (KELPY.firstFind)
 
 function _resetState() {
     stamina = 100; mentalHealth = 100;
@@ -79,8 +77,6 @@ export function addDeposit(key, n = 1) {
 function _discover(key) {
     if (discovered[key]) return;
     discovered[key] = true;
-    const hint = KELPY.firstFind[key];
-    if (hint) kelpy(hint, 'info');
 }
 
 // ── Helpers ───────────────────────────────────────────────────
@@ -139,14 +135,10 @@ function _startExpedition(zoneId) {
     const z = ZONES[zoneId];
     if (!zoneStatus(zoneId).available) return;
     if (mentalHealth <= 0) { _pushMessage?.(SYSTEM.mentalZeroStart, 'warning'); return; }
-    _exp = { zone: zoneId, travelLeft: _travelTicks(z), foodTicks: 0, warned: false };
+    _exp = { zone: zoneId, travelLeft: _travelTicks(z), foodTicks: 0 };
     if (_exp.travelLeft === 0) zoneVisited[zoneId] = true;
     _setAssignment?.('explore');
     _pushMessage?.(zoneStatus(zoneId).visible ? SYSTEM.headingOut(z.name) : SYSTEM.headingUnknown, 'info');
-    if (!hasMilestone('robot_helper')) {
-        if (z.distance > 0) _hint('p0_far', KELPY.farZone(z.name));
-        else                _hint('p0_explore', KELPY.firstExplore);
-    }
 }
 
 // Called by ressources.js whenever the character's assignment changes.
@@ -219,10 +211,7 @@ function _encounter(zone, forced = null) {
     if (stamina <= 0) { _faint(); return; }   // run down with nothing left
     if (won) return;
     _pushMessage?.(SYSTEM.chased(zone.name), 'warning');
-    if (!armed) {
-        if (getPhase() < 2) _hint(`chase_${enemy.name}`, KELPY.chasedEarly(enemy.name));
-        else                _hint(`chase2_${enemy.name}`, KELPY.chasedLater(enemy.name, enemy.counter.toUpperCase()));
-    }
+    if (!armed && getPhase() >= 2) _hint(`chase2_${enemy.name}`, KELPY.chasedLater(enemy.name, enemy.counter.toUpperCase()));
     _endExpedition('rest');
 }
 
@@ -258,10 +247,7 @@ function _tickExpedition() {
 
     // Stamina drain
     let drain = B.drainBase * z.difficulty * (1 + B.drainPerDistance * z.distance);
-    if (z.dry && !_hasItem('Water Filter')) {
-        drain *= B.dryDrainMult;
-        _hint('dry', KELPY.noWater);
-    }
+    if (z.dry && !_hasItem('Water Filter')) drain *= B.dryDrainMult;
     drain /= _statFactor('physical', B.physicalDrainFactor);
     if (hasFood) drain *= B.foodDrainMult;
     stamina = Math.max(0, stamina - drain);
@@ -276,11 +262,6 @@ function _tickExpedition() {
     if (hasMilestone('robot_helper') && stamina < B.robotResupplyAt && _take('Packaged Food')) {
         stamina = Math.min(100, stamina + B.robotResupplyStamina);
         _pushMessage?.(SYSTEM.rations, 'info');
-    }
-
-    if (!hasMilestone('robot_helper') && !_exp.warned && stamina < B.lowStaminaWarn) {
-        _exp.warned = true;
-        kelpy(KELPY.staminaLow, 'warning');
     }
 
     if (stamina <= 0) { _faint(); return; }
@@ -340,7 +321,6 @@ function _tickExpedition() {
     if (z.rareSand && !hasMilestone('longrange_comm') && _player?.getmeanval() >= B.rareSandStatAvg
         && Math.random() < B.rareSandChance) {
         if (unlockAchievement('early_sand', ACHIEVEMENTS.early_sand)) {
-            _pushMessage?.(SYSTEM.earlySand, 'milestone');
             addDeposit('Sand');
             changed = true;
         }

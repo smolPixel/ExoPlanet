@@ -108,34 +108,14 @@ function _initCommsFilters() {
 // ── Milestone tracking (stockpile hints) ──────────────────────
 
 const _milestones = {
-    energy20:      false,
     energy100:     false,
-    ironBars10:    false,
-    ironPlates10:  false,
-    screws10:      false,
 };
 
 function _checkMilestones() {
     const d = all_resources.dictionnary;
-    if (!_milestones.energy20 && d['Energy'].quantity >= 20) {
-        _milestones.energy20 = true;
-        kelpy(KELPY.firstPower, 'info');
-    }
     if (!_milestones.energy100 && d['Energy'].quantity >= 100) {
         _milestones.energy100 = true;
         pushMessage(SYSTEM.energy100, 'milestone');
-    }
-    if (!_milestones.ironBars10 && d['Iron Bars'].quantity >= 10) {
-        _milestones.ironBars10 = true;
-        kelpy(KELPY.firstIronBars, 'info');
-    }
-    if (!_milestones.ironPlates10 && d['Iron Plates'].quantity >= 10) {
-        _milestones.ironPlates10 = true;
-        pushMessage(SYSTEM.firstPlates, 'milestone');
-    }
-    if (!_milestones.screws10 && d['Screws'].quantity >= 10) {
-        _milestones.screws10 = true;
-        pushMessage(SYSTEM.firstScrews, 'milestone');
     }
 }
 
