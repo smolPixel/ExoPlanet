@@ -15,7 +15,7 @@ export const PHASES = [
         label:     'PHASE 0',
         objective: 'Build the KP-7 Robot helper',
         entry: [
-            'Hey! It seems you made it alive. That\'s great! Bad news : the landing capsule got pretty banged up. That was definitively NOT the plan. You original mission to map out the planet and assess if it\'s livable still holds, but you should also focus on building a rocket to escape it. So you can... you know... live and report what you found. I\'m Kelpy by the way. Your AI assistant out here.  ',
+            'Hey! It seems you made it alive. That\'s great! Bad news : the landing capsule got pretty banged up. That was definitely NOT the plan. Your original mission to map out the planet and assess if it\'s livable still holds, but you should also focus on building a rocket to escape it. So you can... you know... live and report what you found. I\'m Kelpy by the way. Your AI assistant out here.  ',
             'First, you need to repair KP-7. Think of it as my arms and legs to help you. Although... it\'s a completely different program and I have no control over it',
             '⚠ A warning: without KP-7, you need to be super careful. If you faint out there, nobody will come get you and you will likely die. '
         ],
@@ -26,14 +26,14 @@ export const PHASES = [
         entry: [
             'Looks like you were able to repair KP-7. That\'s great! Exploration should be pretty safe now, KP-7 will follow you and help you out if you get too far. ',
             'Next you should repair the long-range communication array. This will allow me to communicate with the ship that\'s back in orbit. It has imagery of the planet and all the recipes you need. ',
-            'You might have noticed inventories boxes go to a shared dimensions. I can only manage so much of those at the same time, but if you upgrade me I\'ll be able to give  you access to more of these. ',
+            'You might have noticed inventory boxes go to a shared dimension. I can only manage so many of those at the same time, but if you upgrade me I\'ll be able to give you access to more of these. ',
         ],
     },
     {
         label:     'PHASE 2',
         objective: 'Build the SuperProcessor module',
         entry: [
-            'Link with the ship is restored! The map should be coming it through any minutes now. Hum. You\'ll need the radioactive matter to build an escape rocket and go back to your ship, but there\'s a canyon in the way. I can create an exoarmor for you to jump it.... oh wait...',
+            'Link with the ship is restored! The map should be coming in any minute now. Hum. You\'ll need the radioactive matter to build an escape rocket and go back to your ship, but there\'s a canyon in the way. I can create an exoarmor for you to jump it.... oh wait...',
             'I can\'t build the exoarmor yet however, I don\'t have enough processing power. You should upgrade me with a superprocessor.',
             'By the way, there seems to be life out there. You should arm yourself, just in case...'
         ],
@@ -58,9 +58,9 @@ export const PHASES = [
 export const KELPY = {
     // After each KELPY CORE tier, in order (one line per tier in gamedata.js KELPY_TIERS)
     coreTiers: [
-        'Ouh that\'s good. I definitively feel better now. ',
-        'Structural reinforcement complete. I\'m rerouting some ressources to help my core, it shouldn\'t affect production.',
-        'Wow paraller thinking enabled. I can now think about you, AND our mission, at the same time :)',
+        'Ouh that\'s good. I definitely feel better now. ',
+        'Structural reinforcement complete. I\'m rerouting some resources to help my core, it shouldn\'t affect production.',
+        'Wow, parallel thinking enabled. I can now think about you, AND our mission, at the same time :)',
         'I\'m going to start thinking ahead a bit, don\'t worry if I\'m not super talkative. Just thinking.',
         'We have reached the limit from the manual. You should stop upgrading me now. Although I guess I could still provide you with more inventories if you need. ',
     ],
@@ -89,8 +89,8 @@ export const KELPY = {
 // Revealed one at a time while surveying a zone (zone id → lines)
 export const ZONE_LORE = {
     abandoned_village: [
-        'This is likely an alien village, but it seems abandonned... And... primitive. They probably fed from the fire that destroyed the region',
-        'These carvings are probably depiction of whatever divinity they worship. How barbaric...',
+        'This is likely an alien village, but it seems abandoned... And... primitive. They probably fed from the fire that destroyed the region',
+        'These carvings are probably depictions of whatever divinity they worship. How barbaric...',
         'uh... Seems like they at least knew how to process metal, given the tools they have. ',
     ],
 };
