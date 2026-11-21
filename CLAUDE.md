@@ -16,6 +16,7 @@ This is a browser-based idle/RPG game. `ressources.js` is the single entry point
 |---|---|
 | `ressources.js` | Main orchestrator: tick loop, event log, save/load (`localStorage`), character assignment, wipe/death, dev console, UI wiring |
 | `gamedata.js` | **All alpha content and balance numbers**: `BALANCE`, `RESOURCES`, `RECIPES`, `BUILDINGS`, `ZONES`, `ENEMIES`. Pure data, no imports |
+| `dialog.js` | **Every line Kelpy and the system say**: phase texts (`PHASES`), `KELPY` lines and hints, `ZONE_LORE`, `SYSTEM` messages, `FIGHT` pieces, `ACHIEVEMENTS`, full-screen `STORY` popups. Pure text, no imports; lines with names/numbers are functions. New player-facing text goes here, not inline |
 | `progression.js` | Phases (P0 → P1 → P2 → FINALE → ALPHA COMPLETE), milestones, Kelpy story beats (queued `kelpy()` messages), achievements, phase overlay, blueprints popup, story overlays |
 | `exploration.js` | Stamina / mental HP, deposits + discovery, expeditions (travel, drain, food, fainting, death), encounters, placeholder map modal |
 | `factories.js` | Visual node-graph editor (canvas pan/zoom, port connections, energy grid, factory ticking). Node defs are built from `BUILDINGS` / `RECIPES` |

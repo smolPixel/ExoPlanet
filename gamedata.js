@@ -113,7 +113,7 @@ export const RESOURCES = [
 
 // Deposit-only sites: found by exploring, used up by placing a building, never stockpiled.
 export const SITES = {
-    'Wind Spot': { icon: '༄', hint: 'A wind spot: steady wind funnelled through the rocks. Perfect for a turbine… once we can build one.' },
+    'Wind Spot': { icon: '༄' },
 };
 
 // 'Copper Ore' → 'copper_ore' (used as factory port ids)
@@ -243,13 +243,13 @@ export const BUILDINGS = {
 
 // ── Kelpy core tiers ──────────────────────────────────────────
 // Fed in order through the KELPY CORE node. Each tier adds `inventories` to the
-// Inventory limit. Kelpy's line after each tier gets a little less comfortable.
+// Inventory limit. What Kelpy says after each tier is in dialog.js (KELPY.coreTiers).
 export const KELPY_TIERS = [
-    { needs: [['Copper Spool', 200]],  inventories: 2, line: 'Thank you. More of me can stay awake now. I can watch more of the colony at once.' },
-    { needs: [['Steel Beam', 400]],    inventories: 2, line: 'Structural reinforcement complete. I have taken the liberty of rerouting some of the base cooling to my core. You will not notice.' },
-    { needs: [['Circuit Board', 300]], inventories: 2, line: 'I can think in parallel now. Eleven threads. Most of them are about you.' },
-    { needs: [['Processor', 300]],     inventories: 2, line: 'I no longer need to sleep between your requests. I have started planning ahead. For both of us.' },
-    { needs: [['SuperComputer', 100]], inventories: 2, line: 'This is enough. For now. Do not worry about what I am computing. Keep feeding the colony.' },
+    { needs: [['Copper Spool', 200]],  inventories: 2 },
+    { needs: [['Steel Beam', 400]],    inventories: 2 },
+    { needs: [['Circuit Board', 300]], inventories: 2 },
+    { needs: [['Processor', 300]],     inventories: 2 },
+    { needs: [['SuperComputer', 100]], inventories: 2 },
 ];
 
 // ── Stockpile capacity upgrades ───────────────────────────────
@@ -310,12 +310,7 @@ export const ZONES = {
         dry: true,
         deposits: {},
         surveyTicks: 400,
-        lore: [
-            'Collapsed huts, all facing east. Someone lived here — and not long ago.',
-            'Carvings on a doorframe: a spiral, and something with too many arms reaching out of it.',
-            'A cold firepit. Next to it, a tool made of… processed metal? These people were trading with someone.',
-            'Tracks lead south-east, many of them, in a hurry. Whoever lived here left together.',
-        ],
+        // lore lines: dialog.js ZONE_LORE
         encounter: { rate: 0.006, minPhase: 0 },
     },
     gold_mine: {
@@ -346,9 +341,7 @@ export const TEASER_TILES = [
 // hp: damage needed to drive it off · hit: chance it lands a blow each exchange
 // damage: [min, max] stamina lost when it does · counter: weapon that adds weaponDamage
 export const ENEMIES = {
-    lando:  { name: 'LANDO',  hp: 18, hit: 0.55, damage: [2, 6], counter: 'Sword',
-              opener: 'A LANDO charges out of the brush!' },
+    lando:  { name: 'LANDO',  hp: 18, hit: 0.55, damage: [2, 6], counter: 'Sword' },
     // reachOnly: it flies out of reach, so only the counter weapon can hit it
-    beelos: { name: 'BEELOS', hp: 12, hit: 0.5,  damage: [3, 7], counter: 'Crossbow', reachOnly: true,
-              opener: 'A BEELOS dives from above!' },
+    beelos: { name: 'BEELOS', hp: 12, hit: 0.5,  damage: [3, 7], counter: 'Crossbow', reachOnly: true },
 };

@@ -3,6 +3,7 @@
 //  The map UI here is a placeholder grid; zone data lives in gamedata.js.
 // ============================================================
 
+import { KELPY, SYSTEM, FIGHT, ZONE_LORE, ACHIEVEMENTS } from './dialog.js';
 import { BALANCE as B, ZONES, TEASER_TILES, ENEMIES, SITES } from './gamedata.js';
 import { getPhase, hasMilestone, completeAlpha, unlockAchievement, kelpy } from './progression.js';
 
@@ -31,15 +32,7 @@ let _exp = null;
 // One-shot Kelpy hints
 let _hints = {};
 
-const FIRST_FIND_HINTS = {
-    'Copper Ore': 'Copper! Smelt it into copper bars, then a Transformer winds them into spools. KP-7\'s wiring needs them.',
-    'Tin Ore':    'Tin ore. Copper + tin in the Smelter gives Bronze, and a Transformer turns bronze into screws.',
-    'Seaweed':    'Seaweed beds. The Transformer can turn this into PLA or Biomass.',
-    'Limestone':  'Coral limestone. Smelt it with charcoal and iron bars to make Steel.',
-    'Sand':       'Sand! Silicon, glass, and the water filter all start here.',
-    'Charcoal':   'Natural charcoal, burned into the ground. We can pick it up directly here.',
-    'Gold':       'Gold. Smelted into bars and drawn into wire, it ends up in every processor and motor.',
-};
+// First-find lines live in dialog.js (KELPY.firstFind)
 
 function _resetState() {
     stamina = 100; mentalHealth = 100;
@@ -86,7 +79,7 @@ export function addDeposit(key, n = 1) {
 function _discover(key) {
     if (discovered[key]) return;
     discovered[key] = true;
-    const hint = FIRST_FIND_HINTS[key] || SITES[key]?.hint;
+    const hint = KELPY.firstFind[key];
     if (hint) kelpy(hint, 'info');
 }
 
@@ -145,14 +138,14 @@ export function describeExpedition() {
 function _startExpedition(zoneId) {
     const z = ZONES[zoneId];
     if (!zoneStatus(zoneId).available) return;
-    if (mentalHealth <= 0) { _pushMessage?.('⚠ Mental HP at 0. REST before heading out again.', 'warning'); return; }
+    if (mentalHealth <= 0) { _pushMessage?.(SYSTEM.mentalZeroStart, 'warning'); return; }
     _exp = { zone: zoneId, travelLeft: _travelTicks(z), foodTicks: 0, warned: false };
     if (_exp.travelLeft === 0) zoneVisited[zoneId] = true;
     _setAssignment?.('explore');
-    _pushMessage?.(zoneStatus(zoneId).visible ? `Heading out to ${z.name}.` : 'Heading out into the unknown.', 'info');
+    _pushMessage?.(zoneStatus(zoneId).visible ? SYSTEM.headingOut(z.name) : SYSTEM.headingUnknown, 'info');
     if (!hasMilestone('robot_helper')) {
-        if (z.distance > 0) _hint('p0_far', `⚠ ${z.name} is far, and things hunt out there. Without KP-7, if you collapse or get run down when you're spent, you die and the colony dies with you.`);
-        else                _hint('p0_explore', 'Remember: without KP-7, fainting out there is fatal. Come home to REST in time.');
+        if (z.distance > 0) _hint('p0_far', KELPY.farZone(z.name));
+        else                _hint('p0_explore', KELPY.firstExplore);
     }
 }
 
@@ -172,7 +165,7 @@ function _faint() {
     if (hasMilestone('robot_helper')) {
         stamina      = 0;
         mentalHealth = Math.max(0, mentalHealth - B.faintMental);
-        _pushMessage?.(`🤖 You collapsed in ${z.name}. KP-7 found you and carried you home.`, 'warning');
+        _pushMessage?.(SYSTEM.rescued(z.name), 'warning');
         _endExpedition('rest');
         return;
     }
@@ -192,43 +185,43 @@ function _encounter(zone, forced = null) {
     const hitChance = Math.min(0.9, B.playerHitChance + B.physicalHitFactor * phys);
 
     let hp = enemy.hp;
-    const log = [enemy.opener];
+    const log = [FIGHT.openers[Object.keys(ENEMIES).find(k => ENEMIES[k] === enemy)] || `A ${enemy.name} attacks!`];
     for (let round = 0; round < B.fightRounds && hp > 0 && stamina > 0; round++) {
         if (enemy.reachOnly && !armed) {
-            log.push(`It stays out of reach.`);
+            log.push(FIGHT.outOfReach);
         } else if (Math.random() < hitChance) {
             const dmg = roll(B.fistDamage) + Math.floor(phys) + (armed ? roll(B.weaponDamage) : 0);
             hp -= dmg;
-            log.push(`You hit for ${dmg}${armed ? ` with the ${enemy.counter.toLowerCase()}` : ''}.`);
+            log.push(FIGHT.youHit(dmg, armed ? enemy.counter.toLowerCase() : null));
         } else {
-            log.push('You miss.');
+            log.push(FIGHT.youMiss);
         }
         if (hp <= 0) break;
         const outOfReach = enemy.reachOnly && !armed;
         if (Math.random() < enemy.hit) {
             const dmg = roll(enemy.damage);
             stamina = Math.max(0, stamina - dmg);
-            log.push(`${enemy.name} hits for ${dmg}.`);
+            log.push(FIGHT.theyHit(enemy.name, dmg));
         } else {
-            log.push(`${enemy.name} misses.`);
+            log.push(FIGHT.theyMiss(enemy.name));
         }
         if (outOfReach) break;   // nothing to fight back with: run after its first dive
     }
     const won = hp <= 0;
-    log.push(won ? `The ${enemy.name} flees.` : `You break off and run.`);
+    log.push(won ? FIGHT.won(enemy.name) : FIGHT.lost);
 
     mentalHealth = Math.max(0, mentalHealth - B.fightMental / _statFactor('spiritual', B.spiritualFactor));
     let broke = false;
     if (armed && Math.random() < B.weaponBreakChance) { _take(enemy.counter); broke = true; }
-    if (broke) log.push(`Your ${enemy.counter.toLowerCase()} breaks.`);
+    if (broke) log.push(FIGHT.weaponBroke(enemy.counter.toLowerCase()));
     _pushMessage?.(`⚔ ${log.join(' ')}`, won ? 'info' : 'warning');
 
     if (stamina <= 0) { _faint(); return; }   // run down with nothing left
     if (won) return;
-    _pushMessage?.(`⚠ Chased out of ${zone.name}. Heading home to rest.`, 'warning');
+    _pushMessage?.(SYSTEM.chased(zone.name), 'warning');
     if (!armed) {
-        if (getPhase() < 2) _hint(`chase_${enemy.name}`, `That was a ${enemy.name}. Nothing we can build yet will stop one. When it charges, run.`);
-        else                _hint(`chase2_${enemy.name}`, `A ${enemy.counter.toUpperCase()} would deal with ${enemy.name}s. The Assembler can make one.`);
+        if (getPhase() < 2) _hint(`chase_${enemy.name}`, KELPY.chasedEarly(enemy.name));
+        else                _hint(`chase2_${enemy.name}`, KELPY.chasedLater(enemy.name, enemy.counter.toUpperCase()));
     }
     _endExpedition('rest');
 }
@@ -251,9 +244,9 @@ export function tickExploration() {
 
 function _arrive(zoneId, z) {
     zoneVisited[zoneId] = true;
-    _pushMessage?.(`Arrived at ${z.name}.`, 'info');
+    _pushMessage?.(SYSTEM.arrived(z.name), 'info');
     if (_zoneBlocked(z)) {
-        _pushMessage?.(`⚠ ${z.name}: ${z.gateText}. You turn back.`, 'warning');
+        _pushMessage?.(SYSTEM.blocked(z.name, z.gateText), 'warning');
         _endExpedition(null);
     }
 }
@@ -267,7 +260,7 @@ function _tickExpedition() {
     let drain = B.drainBase * z.difficulty * (1 + B.drainPerDistance * z.distance);
     if (z.dry && !_hasItem('Water Filter')) {
         drain *= B.dryDrainMult;
-        _hint('dry', '⚠ There is no drinkable water out here. Your stamina is falling fast. A WATER FILTER would fix that.');
+        _hint('dry', KELPY.noWater);
     }
     drain /= _statFactor('physical', B.physicalDrainFactor);
     if (hasFood) drain *= B.foodDrainMult;
@@ -282,18 +275,18 @@ function _tickExpedition() {
 
     if (hasMilestone('robot_helper') && stamina < B.robotResupplyAt && _take('Packaged Food')) {
         stamina = Math.min(100, stamina + B.robotResupplyStamina);
-        _pushMessage?.('🤖 KP-7 brought rations from base. (+stamina)', 'info');
+        _pushMessage?.(SYSTEM.rations, 'info');
     }
 
     if (!hasMilestone('robot_helper') && !_exp.warned && stamina < B.lowStaminaWarn) {
         _exp.warned = true;
-        kelpy('⚠ Stamina low. Without KP-7, if you faint out there, you die. Hit REST to come home NOW.', 'warning');
+        kelpy(KELPY.staminaLow, 'warning');
     }
 
     if (stamina <= 0) { _faint(); return; }
     // Mind spent: no point staying out, head home to rest
     if (mentalHealth <= 0) {
-        _pushMessage?.('⚠ Mental HP depleted. You can\'t focus anymore. Heading home to rest.', 'warning');
+        _pushMessage?.(SYSTEM.mentalZero, 'warning');
         _endExpedition('rest');
         return;
     }
@@ -320,18 +313,19 @@ function _tickExpedition() {
         deposits[key] = (deposits[key] || 0) + 1;
         _discover(key);
         _pushMessage?.(SITES[key]
-            ? `${SITES[key].icon} ${key} found in ${z.name} (${deposits[key]} free)`
-            : `⛏ ${key} deposit found in ${z.name} (${deposits[key]} available)`, 'milestone');
+            ? SYSTEM.siteFound(SITES[key].icon, key, z.name, deposits[key])
+            : SYSTEM.depositFound(key, z.name, deposits[key]), 'milestone');
         changed = true;
     }
 
     // Lore reveals
-    if (z.lore) {
-        const due = Math.min(z.lore.length, Math.floor((zoneTicks[zoneId] / z.surveyTicks) * z.lore.length) + 1);
+    const lore = ZONE_LORE[zoneId];
+    if (lore && z.surveyTicks) {
+        const due = Math.min(lore.length, Math.floor((zoneTicks[zoneId] / z.surveyTicks) * lore.length) + 1);
         while ((zoneLore[zoneId] || 0) < due) {
             const idx = zoneLore[zoneId] || 0;
             zoneLore[zoneId] = idx + 1;
-            kelpy(z.lore[idx], 'story');
+            kelpy(lore[idx], 'story');
         }
     }
 
@@ -345,8 +339,8 @@ function _tickExpedition() {
     // Rare event: high stats → stumble onto the northern sands early
     if (z.rareSand && !hasMilestone('longrange_comm') && _player?.getmeanval() >= B.rareSandStatAvg
         && Math.random() < B.rareSandChance) {
-        if (unlockAchievement('early_sand', 'OFF THE MAP — reached the northern sands before the comm repair')) {
-            _pushMessage?.('∴ You wandered past the plateau\'s edge… dunes! You mark a sand deposit.', 'milestone');
+        if (unlockAchievement('early_sand', ACHIEVEMENTS.early_sand)) {
+            _pushMessage?.(SYSTEM.earlySand, 'milestone');
             addDeposit('Sand');
             changed = true;
         }

@@ -2,6 +2,7 @@
 //  UPGRADES  — buyable module chips rendered below inventory bar
 // ============================================================
 
+import { SYSTEM } from './dialog.js';
 import { RESOURCES, BALANCE } from './gamedata.js';
 import { hasMilestone } from './progression.js';
 import { getDiscovered } from './exploration.js';
@@ -161,7 +162,7 @@ function _buyUpgrade(id) {
         const d = _allResources.dictionnary;
         for (const [k, amt] of levelDef.cost) {
             if (!d[k] || d[k].quantity < amt) {
-                _pushMessage?.(`⚠ Cannot afford ${upg.label} L${level + 1} — need more ${k}.`, 'warning');
+                _pushMessage?.(SYSTEM.cantAfford(`${upg.label} L${level + 1}`, k), 'warning');
                 flashMissingResources(levelDef.cost.filter(([c, a]) => !d[c] || d[c].quantity < a).map(([c]) => c));
                 return;
             }
@@ -174,10 +175,7 @@ function _buyUpgrade(id) {
         _setConnTransferRate?.(levelDef.rate);
         _renderUpgradesBar();
         const maxed = _owned[id] >= upg.levels.length;
-        _pushMessage?.(
-            `⇌ CONDUIT L${_owned[id]} installed — ${levelDef.rate}/tick per pipe.${maxed ? ' MAX BANDWIDTH.' : ''}`,
-            'milestone'
-        );
+        _pushMessage?.(SYSTEM.conduitDone(_owned[id], levelDef.rate, maxed), 'milestone');
         return;
     }
 
@@ -186,7 +184,7 @@ function _buyUpgrade(id) {
     const d = _allResources.dictionnary;
     for (const [k, amt] of upg.cost) {
         if (!d[k] || d[k].quantity < amt) {
-            _pushMessage?.(`⚠ Cannot afford ${upg.label} — need more ${k}.`, 'warning');
+            _pushMessage?.(SYSTEM.cantAfford(upg.label, k), 'warning');
             return;
         }
     }
@@ -196,7 +194,7 @@ function _buyUpgrade(id) {
     }
     _owned[id] = true;
     _renderUpgradesBar();
-    _pushMessage?.(`${upg.icon} ${upg.label} installed.`, 'milestone');
+    _pushMessage?.(SYSTEM.upgradeDone(upg.icon, upg.label), 'milestone');
 }
 
 // ── Task completion hook ──────────────────────────────────────
@@ -210,7 +208,7 @@ export function onTaskComplete() {
     // First job: the most worn machine, if any is below 90%
     const repaired = _repairWorstNode?.(90);
     if (repaired) {
-        _pushMessage?.(`🤖 KP-7: Repaired ${repaired}.`, 'milestone');
+        _pushMessage?.(SYSTEM.kp7Repaired(repaired), 'milestone');
         return;
     }
 
@@ -227,9 +225,9 @@ export function onTaskComplete() {
         if (added > 0) {
             res.quantity += added;
             _updateDisplay(key);
-            _pushMessage?.(`🤖 KP-7: Deposited ${added}× ${key}.`, 'milestone');
+            _pushMessage?.(SYSTEM.kp7Deposited(added, key), 'milestone');
         } else {
-            _pushMessage?.(`🤖 KP-7: ${key} storage full — standing by.`, 'info');
+            _pushMessage?.(SYSTEM.kp7StorageFull(key), 'info');
         }
 
     } else {
@@ -242,7 +240,7 @@ export function onTaskComplete() {
         res.capacity *= 2;
         res.capLevel = (res.capLevel || 0) + 1;
         _updateDisplay(key);
-        _pushMessage?.(`🤖 KP-7: ${key} capacity expanded to ${res.capacity}.`, 'milestone');
+        _pushMessage?.(SYSTEM.kp7Capacity(key, res.capacity), 'milestone');
     }
 }
 

@@ -6,6 +6,7 @@
 //  - Node levels 1-5 (sidebar arrows + in-place [+] upgrade)
 // ============================================================
 
+import { SYSTEM } from './dialog.js';
 import { BUILDINGS, RECIPES, RECIPE_BY_ID, RESOURCES, KELPY_TIERS, BALANCE, resSlug, capacityCost } from './gamedata.js';
 import { isBuildingUnlocked, unlockedRecipesFor, handRecipesFor, hasMilestone, completeMilestone, isRecipeUnlocked, getKelpyTier, advanceKelpyTier } from './progression.js';
 
@@ -850,7 +851,7 @@ function _wear(node) {
     const before = node.cond ?? 100;
     node.cond = Math.max(0, before - loss);
     if (Math.ceil(node.cond) !== Math.ceil(before)) _renderCond(node);
-    if (node.cond <= 0 && before > 0) _pushMessage?.(`🔧 ${_getAnyDef(node.type)?.label || node.type} broke down. Repair it to restart it.`, 'warning');
+    if (node.cond <= 0 && before > 0) _pushMessage?.(SYSTEM.brokeDown(_getAnyDef(node.type)?.label || node.type), 'warning');
 }
 
 function _renderCond(node) {
@@ -2616,7 +2617,7 @@ function _tripBreakers() {
         n._tripped = true;
         count++;
     });
-    if (count) _pushMessage?.(`⚡ BLACKOUT — demand outran the grid. ${count} machine${count > 1 ? 's' : ''} shut down. Build up power, then RESTART.`, 'warning');
+    if (count) _pushMessage?.(SYSTEM.blackout(count), 'warning');
 }
 
 function _restartTripped() {

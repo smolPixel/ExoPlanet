@@ -2,6 +2,7 @@
 //  PROGRESSION — phases, milestones, Kelpy story beats, achievements
 // ============================================================
 
+import { PHASES, KELPY, SYSTEM, ACHIEVEMENTS, STORY } from './dialog.js';
 import { BUILDINGS, RECIPES, RESOURCES, KELPY_TIERS, BALANCE } from './gamedata.js';
 
 let _pushMessage = null;
@@ -9,58 +10,7 @@ let _onChange    = null;   // called whenever unlocks change (re-render sidebar,
 
 // ── Phase definitions ─────────────────────────────────────────
 
-const PHASES = [
-    {
-        label:     'PHASE 0',
-        objective: 'Build the KP-7 Robot helper',
-        entry: [
-            'Kelpy online. You survived the crash — barely. I\'m the ship\'s guidance AI. Call me Kelpy.',
-            'First priority: a KP-7 robot helper. It needs copper spools, iron plates and screws. Place its frame on the factory grid and pipe the parts in.',
-            '⚠ A warning: right now, if you faint out there, no one is coming to get you. Watch your STAMINA and come back to REST before it runs out.',
-            'Tip: click anything in the stockpile to work on it by hand. ⚡ ENERGY cranks the generator, WOOD and IRON ORE are gathered, and IRON BARS are made from iron ore you already hold.',
-            'Power: a TRANSFORMER turns wood into biomass, a BIOMASS BURNER turns biomass into power. Burners run whenever they have fuel; machines draw power only on the ticks they work.',
-        ],
-    },
-    {
-        label:     'PHASE 1',
-        objective: 'Repair the long-range comm',
-        entry: [
-            'KP-7 is online. If you collapse now, it will drag you home.',
-            'The comm array needs antennas, circuit boards and steel beams. Steel takes charcoal, limestone and iron bars, and it is hungry for power.',
-            'New power source: CHARCOAL. Three wood make one charcoal, but a charcoal burner gets twice the power out of that wood that biomass does. The burner needs steel beams, so the first steel has to come the hard way.',
-            'Seaweed is scarce on this plateau. An AGRI BOOSTER (limestone + ammonia) piped into a seaweed farm doubles its yield. Ammonia comes from turning biomass into methane; keep the methane, it will matter later.',
-            'Inventories are limited now. Feed the KELPY CORE to unlock more.',
-        ],
-    },
-    {
-        label:     'PHASE 2',
-        objective: 'Build the SuperProcessor module',
-        entry: [
-            'Uplink restored. Orbital imagery and the old colony archive are coming through: the whole map, and the whole construction tree. Check the MANUAL.',
-            'North: sand dunes. West: a burned forest, and beyond it… structures. A village? There is gold in the hills nearby.',
-            'New power source: METHANE. One biomass gives four times what a biomass burner gets from it. You will need it: silicon and processors are slow and power-hungry.',
-            'Goal: a SuperProcessor module for my core, built from SuperComputers. Processors, circuit boards and glass. The forest is far from drinkable water, and Landos and Beelos roam out there: a WATER FILTER, a sword and a crossbow would help.',
-        ],
-    },
-    {
-        label:     'PHASE 3',
-        objective: 'Build the Exoarmor, then jump the east canyon',
-        entry: [
-            '…oh. Oh, that is much better. I can finally solve the servo control for the suit.',
-            'The EXOARMOR is cleared for construction: servos, armor plates, and SuperComputers. The servo line will want more power than all your burners together.',
-            'New power source: WIND. Turbines need a wind spot each. You may already have found some on the plateau. The best spots go first, so every extra turbine gives a bit less.',
-            'Whatever is on the other side of the canyon, we have never seen it. Build the suit.',
-        ],
-    },
-    {
-        label:     'ALPHA COMPLETE',
-        objective: null,
-        entry: [
-            'You cleared the canyon. Beyond it: new land, new signals… and something that looks a lot like a city.',
-            '[ END OF ALPHA — thank you for playing. Your colony keeps running. ]',
-        ],
-    },
-];
+// Phase texts live in dialog.js (PHASES)
 
 // milestone id → phase it moves the game to
 const MILESTONE_ADVANCES = { robot_helper: 1, longrange_comm: 2, superprocessor: 3 };
@@ -129,7 +79,7 @@ export function fire_phase_entry(phaseId) {
 function _setPhase(p) {
     if (p <= _phase) return;
     _phase = p;
-    _pushMessage?.(`▲ ${PHASES[p].label}${PHASES[p].objective ? ' — ' + PHASES[p].objective : ''}`, 'milestone');
+    _pushMessage?.(SYSTEM.phaseStart(PHASES[p].label, PHASES[p].objective), 'milestone');
     fire_phase_entry(p);
     _updatePhaseOverlay();
     _onChange?.();
@@ -139,17 +89,15 @@ export function completeMilestone(id) {
     if (_milestones[id]) return;
     _milestones[id] = true;
     const label = BUILDINGS[id]?.label || id;
-    _pushMessage?.(`${BUILDINGS[id]?.icon || '★'} ${label} complete.`, 'milestone');
-    if (id === 'exoarmor') {
-        kelpy('Exoarmor online. Servos nominal. The east canyon is waiting — open EXPLORE and jump.');
-    }
+    _pushMessage?.(SYSTEM.milestoneDone(BUILDINGS[id]?.icon || '★', label), 'milestone');
+    if (id === 'exoarmor') kelpy(KELPY.exoarmorDone);
     if (MILESTONE_ADVANCES[id] !== undefined) _setPhase(MILESTONE_ADVANCES[id]);
     else _onChange?.();
 }
 
 export function completeAlpha() {
     if (isAlphaComplete()) return;
-    unlockAchievement('canyon', 'LEAP OF FAITH — jumped the east canyon');
+    unlockAchievement('canyon', ACHIEVEMENTS.canyon);
     _setPhase(ALPHA_DONE_PHASE);
     _showAlphaComplete();
 }
@@ -157,7 +105,7 @@ export function completeAlpha() {
 export function unlockAchievement(id, label) {
     if (_achievements[id]) return false;
     _achievements[id] = { label, time: new Date().toLocaleDateString() };
-    _pushMessage?.(`🏆 ACHIEVEMENT — ${label}`, 'milestone');
+    _pushMessage?.(SYSTEM.achievement(label), 'milestone');
     return true;
 }
 
@@ -170,8 +118,8 @@ export function advanceKelpyTier() {
     const tier = KELPY_TIERS[_kelpyTier];
     if (!tier) return;
     _kelpyTier++;
-    _pushMessage?.(`🪸 KELPY CORE tier ${_kelpyTier}/${KELPY_TIERS.length} — +${tier.inventories} Inventories.`, 'milestone');
-    kelpy(tier.line);
+    _pushMessage?.(SYSTEM.coreTier(_kelpyTier, KELPY_TIERS.length, tier.inventories), 'milestone');
+    if (KELPY.coreTiers[_kelpyTier - 1]) kelpy(KELPY.coreTiers[_kelpyTier - 1]);
     _onChange?.();
 }
 
@@ -328,13 +276,7 @@ export function showStoryOverlay(title, body, buttonText, onClose) {
 }
 
 function _showAlphaComplete() {
-    showStoryOverlay(
-        'ALPHA COMPLETE',
-        'The Exoarmor\'s servos scream as you launch across the canyon — and land, hard, on the far side.<br><br>' +
-        'Behind you: a colony that started as a crash site. Ahead: everything else.<br><br>' +
-        '<span class="story-dim">Phases 3+ are not built yet. Your factory keeps running.</span>',
-        'CONTINUE'
-    );
+    showStoryOverlay(STORY.alphaComplete.title, STORY.alphaComplete.body, STORY.alphaComplete.button);
 }
 
 // ── Save / Load ───────────────────────────────────────────────

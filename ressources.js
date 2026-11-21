@@ -1,3 +1,4 @@
+import { KELPY, SYSTEM, STORY } from './dialog.js';
 import { character } from "./character.js";
 import { daily, set_goals, Goals } from "./goals.js";
 import { init_factories, init_canvas_cancel, tickNodeGraph, save_factories, load_factories, repairWorstNode, setConnTransferRate, resetFactory, refreshDeposits, runSimulated } from "./factories.js";
@@ -118,23 +119,23 @@ function _checkMilestones() {
     const d = all_resources.dictionnary;
     if (!_milestones.energy20 && d['Energy'].quantity >= 20) {
         _milestones.energy20 = true;
-        kelpy('Power is flowing. Every working machine draws from this grid. A TRANSFORMER (wood → biomass) feeding a BIOMASS BURNER will keep it running without you cranking.', 'info');
+        kelpy(KELPY.firstPower, 'info');
     }
     if (!_milestones.energy100 && d['Energy'].quantity >= 100) {
         _milestones.energy100 = true;
-        pushMessage('⚡ Energy reserves hit 100. The grid is stabilising.', 'milestone');
+        pushMessage(SYSTEM.energy100, 'milestone');
     }
     if (!_milestones.ironBars10 && d['Iron Bars'].quantity >= 10) {
         _milestones.ironBars10 = true;
-        kelpy('Iron bars. A TRANSFORMER presses them into plates. To pipe base stock into a machine, place an INVENTORY node — its OUT port draws from the stockpile, its IN port stores back.', 'info');
+        kelpy(KELPY.firstIronBars, 'info');
     }
     if (!_milestones.ironPlates10 && d['Iron Plates'].quantity >= 10) {
         _milestones.ironPlates10 = true;
-        pushMessage('▣ First iron plates produced. Industrial age begins.', 'milestone');
+        pushMessage(SYSTEM.firstPlates, 'milestone');
     }
     if (!_milestones.screws10 && d['Screws'].quantity >= 10) {
         _milestones.screws10 = true;
-        pushMessage('✦ Screws on the line. KP-7 is within reach.', 'milestone');
+        pushMessage(SYSTEM.firstScrews, 'milestone');
     }
 }
 
@@ -378,7 +379,7 @@ function TickResource(res) {
             } else {
                 // Nothing left to work with: go rest instead of standing idle
                 const full = res.quantity >= res.capacity;
-                pushMessage(full ? `${res.name} storage is full. Going back to rest.` : `Out of ${_handInputs(res.name)} for ${res.name}. Going back to rest.`, 'info');
+                pushMessage(full ? SYSTEM.handFull(res.name) : SYSTEM.handOut(_handInputs(res.name), res.name), 'info');
                 setAssignment('rest');
             }
         }
@@ -512,10 +513,10 @@ function _catchUpOffline(awayMs) {
         .sort((a, b) => b[1] - a[1]);
     const list = gains.length
         ? gains.map(([k, n]) => `<div>${n > 0 ? '+' : ''}${n} ${k}</div>`).join('')
-        : 'Nothing changed in the stockpile.';
-    const capped = done < away ? `<br><span class="story-dim">Only the first ${_fmtDuration(done)} were counted.</span>` : '';
-    pushMessage(`While you were away (${_fmtDuration(away)}), the colony kept running.`, 'info');
-    showStoryOverlay('WHILE YOU WERE AWAY', `Gone for ${_fmtDuration(away)}.${capped}<br><br>${list}`, 'BACK TO WORK');
+        : STORY.away.nothing;
+    const capped = done < away ? STORY.away.capped(_fmtDuration(done)) : '';
+    pushMessage(SYSTEM.whileAway(_fmtDuration(away)), 'info');
+    showStoryOverlay(STORY.away.title, STORY.away.body(_fmtDuration(away), capped, list), STORY.away.button);
 }
 
 // ── Wipe / death ──────────────────────────────────────────────
@@ -541,8 +542,8 @@ function _wipeGameState({ resetStats = false } = {}) {
 }
 
 function _bootMessages() {
-    pushMessage('🛸 EXOPLANET OS v0.2 — Systems initialising...', 'story');
-    pushMessage('Crash site secured. Life support: NOMINAL. Begin resource extraction.', 'info');
+    pushMessage(SYSTEM.boot[0], 'story');
+    SYSTEM.boot.slice(1).forEach(line => pushMessage(line, 'info'));
     fire_phase_entry(0);
 }
 
@@ -550,13 +551,7 @@ function _onDeath(zoneName) {
     _wipeGameState({ resetStats: true });
     _refreshAll();
     exo_planet.SaveGame();
-    showStoryOverlay(
-        'SIGNAL LOST',
-        `You collapsed in the ${zoneName}, alone. No one came.<br><br>` +
-        'Kelpy rebooted the colony from the crash site\'s emergency backup. Your daily objectives and task list survived. Everything else is gone.<br><br>' +
-        '<span class="story-dim">Build KP-7 and you won\'t have to go through this again.</span>',
-        'REBOOT'
-    );
+    showStoryOverlay(STORY.death.title, STORY.death.body(zoneName), STORY.death.button);
 }
 
 // ── Tick ──────────────────────────────────────────────────────
