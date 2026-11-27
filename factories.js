@@ -668,6 +668,16 @@ function _initNodeBufs(node) {
             : new Buffer(cap);                         // fresh
         node.bufs[port.id].perKey = perKey;
     }
+    // Buffers on ports the node no longer has (old save, recipe that changed or was
+    // removed): give their contents back to the stockpile and drop them.
+    const portIds = new Set(allPorts.map(p => p.id));
+    for (const id of Object.keys(node.bufs)) {
+        if (portIds.has(id)) continue;
+        const old = node.bufs[id];
+        if (!(old instanceof Buffer)) node.bufs[id] = Buffer.fromJSON(old && 'q' in old ? old : null);
+        _flushPortBuf(node, { id });
+        delete node.bufs[id];
+    }
     // One-time migration from old _inputBuf / _outputBuf format
     if (node._inputBuf) {
         for (const port of (def.inputs || [])) {
@@ -703,7 +713,7 @@ function _transferConn(conn) {
     if (!fromNode || !toNode) return;
     const fromBuf = fromNode.bufs?.[conn.fromPort];
     const toBuf   = toNode.bufs?.[conn.toPort];
-    if (!fromBuf || !toBuf) return;
+    if (!(fromBuf instanceof Buffer) || !(toBuf instanceof Buffer)) return;
 
     // A typed pipe carries its resource; a generic one (out_0, inv_out, ...) takes
     // the first resource the receiver still has room for.
@@ -2910,6 +2920,9 @@ export function save_factories() {
     return { nodes, connections, nextId, vpX, vpY, vpZoom, districts, sidebarLevel: { ..._sidebarLevel } };
 }
 
+// Recipe ids that were renamed, so old saves keep the machine set up
+const RENAMED_RECIPES = { armor_plate: 'reinforced_plate' };
+
 export function load_factories(data) {
     if (!data) return;
     _selected.clear();
@@ -2927,13 +2940,18 @@ export function load_factories(data) {
 
     _applyTransform();
     (data.nodes || []).filter(n => _getAnyDef(n.type)).forEach(n => {
+        if (n.recipe && !RECIPE_BY_ID[n.recipe]) n.recipe = RENAMED_RECIPES[n.recipe] || null;
         nodes.push(n);
         _renderNode(n);  // calls _initNodeBufs which migrates old _inputBuf/_outputBuf
     });
-    const ids = new Set(nodes.map(n => n.id));
     // One link per port: older saves could have several on an output (levels allowed it)
     const usedOut = new Set(), usedIn = new Set();
-    (data.connections || []).filter(c => ids.has(c.fromNode) && ids.has(c.toNode))
+    // Pipes to ports a node no longer has are dropped
+    const hasPort = (id, port, side) => {
+        const n = nodes.find(x => x.id === id), d = n && _nodeDef(n);
+        return !!d && (d[side] || []).some(p => p.id === port);
+    };
+    (data.connections || []).filter(c => hasPort(c.fromNode, c.fromPort, 'outputs') && hasPort(c.toNode, c.toPort, 'inputs'))
         .forEach(c => {
             const o = c.fromNode + ':' + c.fromPort, i = c.toNode + ':' + c.toPort;
             if (usedOut.has(o) || usedIn.has(i)) return;
