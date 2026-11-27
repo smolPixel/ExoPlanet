@@ -4,7 +4,7 @@
 // ============================================================
 
 import { KELPY, SYSTEM, FIGHT, ZONE_LORE, ACHIEVEMENTS } from './dialog.js';
-import { BALANCE as B, ZONES, TEASER_TILES, ENEMIES, SITES } from './gamedata.js';
+import { BALANCE as B, ZONES, MAP_TILES, MAP_ROWS, MAP_COLS, ENEMIES, SITES } from './gamedata.js';
 import { getPhase, hasMilestone, completeAlpha, unlockAchievement, kelpy } from './progression.js';
 
 let _player            = null;
@@ -366,6 +366,9 @@ export function devSetStamina(v) { stamina = Math.max(0, Math.min(100, v)); upda
 
 // ── Map modal (placeholder) ───────────────────────────────────
 
+// A zone's map tiles: pos is one [row, col], or a list of them for zones that span tiles
+function _tilesOf(z) { return Array.isArray(z.pos[0]) ? z.pos : [z.pos]; }
+
 function _isModalOpen() {
     const m = document.getElementById('explore-modal');
     return m && !m.classList.contains('hidden');
@@ -387,13 +390,27 @@ function _renderMap() {
     const grid = document.getElementById('explore-map-grid');
     if (!grid) return;
     grid.innerHTML = '';
-    const cells = Array.from({ length: 9 }, () => null);
-    for (const [id, z] of Object.entries(ZONES)) cells[z.pos[0] * 3 + z.pos[1]] = { id, z };
+    grid.style.gridTemplateColumns = `repeat(${MAP_COLS}, minmax(0, 1fr))`;
+    grid.style.gridTemplateRows    = `repeat(${MAP_ROWS}, var(--map-row-h))`;
+    const cells = Array.from({ length: MAP_ROWS * MAP_COLS }, () => null);
+    const at = ([r, c]) => r * MAP_COLS + c;
+    const spans = {};   // cell index → [rows, cols] for a zone drawn once over several tiles
+    for (const [id, z] of Object.entries(ZONES)) {
+        const tiles = _tilesOf(z);
+        tiles.forEach(p => { cells[at(p)] = { id, z, skip: true }; });
+        const r0 = Math.min(...tiles.map(p => p[0])), c0 = Math.min(...tiles.map(p => p[1]));
+        cells[at([r0, c0])] = { id, z };
+        spans[at([r0, c0])] = [Math.max(...tiles.map(p => p[0])) - r0 + 1, Math.max(...tiles.map(p => p[1])) - c0 + 1];
+    }
+    const placeholders = Object.fromEntries(MAP_TILES.map(t => [at(t.pos), t]));
 
     cells.forEach((cell, i) => {
+        if (cell?.skip) return;
         const tile = document.createElement('div');
         tile.className = 'map-tile';
-        const teaser = TEASER_TILES.find(t => t.pos[0] * 3 + t.pos[1] === i);
+        const [h, w] = spans[i] || [1, 1];
+        tile.style.gridRow    = `${Math.floor(i / MAP_COLS) + 1} / span ${h}`;
+        tile.style.gridColumn = `${(i % MAP_COLS) + 1} / span ${w}`;
         const status = cell ? zoneStatus(cell.id) : null;
 
         if (cell && !status.visible) {
@@ -410,18 +427,21 @@ function _renderMap() {
             return;
         }
 
+        // Placeholder tiles: can't be entered; named once long-range comm maps them
         if (!cell) {
+            const t = placeholders[i];
             tile.classList.add('map-tile-locked');
-            tile.style.setProperty('--map-img', 'none');
-            tile.innerHTML = `<span class="map-tile-unknown">???</span>` +
-                (teaser && getPhase() >= 2 ? `<span class="map-tile-pct">${teaser.hint}</span>` : '');
+            tile.innerHTML = t && getPhase() >= (t.visibleFrom ?? 2)
+                ? `<span class="map-tile-icon">${t.icon}</span>` +
+                  `<span class="map-tile-name">${t.name}</span>` +
+                  `<span class="map-tile-status">${t.status || 'OUT OF REACH'}</span>`
+                : `<span class="map-tile-unknown">???</span>`;
             grid.appendChild(tile);
             return;
         }
 
         const { id, z } = cell;
         const active = _exp?.zone === id;
-        if (id !== 'inner_plateau') tile.style.setProperty('--map-img', 'none');
         tile.classList.add(status.available ? 'map-tile-available' : 'map-tile-gated');
         if (active) tile.classList.add('map-tile-active');
 

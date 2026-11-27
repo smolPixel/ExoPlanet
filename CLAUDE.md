@@ -60,7 +60,7 @@ One feed (`eventLog`), read top to bottom, with a channel icon on each line. The
 - **Resource**: add an entry to `RESOURCES` in `gamedata.js`. The inventory bar, port ids (`resSlug`) and colors pick it up automatically.
 - **Recipe**: add an entry to `RECIPES` (`building`, `unlock`, `inputs`, `outputs`).
 - **Building**: add an entry to `BUILDINGS` with a `kind` (`extractor` / `generator` / `crafter` / `inventory` / `milestone`). The sidebar and canvas rendering pick it up automatically.
-- **Zone**: add an entry to `ZONES` (grid `pos`, `visibleFrom`, `requires`, `deposits`, `encounter`).
+- **Zone**: add an entry to `ZONES` (grid `pos` on the `MAP_ROWS` × `MAP_COLS` map, or a list of tiles for a zone that spans several, like the Canyon; `visibleFrom`, `requires`, `deposits`, `encounter`). Tiles you can't enter yet are `MAP_TILES` (name and status shown from long-range comm).
 
 ### Dev console
 

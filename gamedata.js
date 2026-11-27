@@ -267,8 +267,10 @@ export function capacityCost(level) {
     return CAPACITY_LADDER[last].map(([k, q]) => [k, q * mult]);
 }
 
-// ── Zones (placeholder map) ───────────────────────────────────
-// pos: [row, col] in the 3×3 placeholder grid.
+// ── Zones (map) ───────────────────────────────────────────────
+// The map is a MAP_ROWS × MAP_COLS grid. Every tile is either a zone (ZONES) or
+// a placeholder (MAP_TILES).
+// pos: [row, col]. A zone that covers several tiles lists them all: [[r, c], [r, c], ...].
 // visibleFrom: phase at which the tile stops being "???".
 // Every zone can be walked into from the start; hidden ones show as "???" until
 // visited or until long-range comm reveals them.
@@ -276,35 +278,38 @@ export function capacityCost(level) {
 // dry: out of drinkable-water range — stamina drains far faster without a Water Filter.
 // deposits: max findable deposits per resource (or site).
 // encounter: { rate, minPhase } — chance per exploring tick.
+export const MAP_ROWS = 5;
+export const MAP_COLS = 6;
+
 export const ZONES = {
     inner_plateau: {
-        name: 'INNER PLATEAU', icon: '💥', pos: [1, 1], visibleFrom: 0,
+        name: 'INNER PLATEAU', icon: '💥', pos: [2, 1], visibleFrom: 0,
         distance: 0, difficulty: 1, findRate: 0.0015,
         deposits: { 'Wood': 4, 'Iron Ore': 3, 'Copper Ore': 3, 'Tin Ore': 3 },
         encounter: { rate: 0.0005, minPhase: 1 },
     },
     full_plateau: {
-        name: 'FULL PLATEAU', icon: '🌊', pos: [2, 1], visibleFrom: 0,
+        name: 'SOUTH PLATEAU', icon: '🌊', pos: [3, 1], visibleFrom: 0,
         distance: 1, difficulty: 1.2, findRate: 0.0015,
         deposits: { 'Seaweed': 2, 'Limestone': 3, 'Wood': 2, 'Iron Ore': 2, 'Wind Spot': 2 },
         encounter: { rate: 0.003, minPhase: 0 },
         rareSand: true,
     },
     north_sands: {
-        name: 'NORTH SANDS', icon: '🏜', pos: [0, 1], visibleFrom: 2,
+        name: 'NORTHERN BEACH', icon: '🏖', pos: [1, 1], visibleFrom: 2,
         distance: 2, difficulty: 1.5, findRate: 0.0015,
         deposits: { 'Sand': 4, 'Iron Ore': 2, 'Wind Spot': 3 },
         encounter: { rate: 0.004, minPhase: 0 },
     },
     burned_forest: {
-        name: 'BURNED FOREST', icon: '🌑', pos: [1, 0], visibleFrom: 2,
+        name: 'BURNED FOREST', icon: '🌑', pos: [2, 0], visibleFrom: 2,
         distance: 2, difficulty: 1.6, findRate: 0.0015,
         dry: true,
         deposits: { 'Charcoal': 3, 'Wood': 2 },
         encounter: { rate: 0.006, minPhase: 0 },
     },
     abandoned_village: {
-        name: 'ABANDONED VILLAGE', icon: '🏚', pos: [0, 0], visibleFrom: 2,
+        name: 'ABANDONED VILLAGE', icon: '🏚', pos: [1, 0], visibleFrom: 2,
         distance: 3, difficulty: 1.8, findRate: 0,
         dry: true,
         deposits: {},
@@ -313,14 +318,20 @@ export const ZONES = {
         encounter: { rate: 0.006, minPhase: 0 },
     },
     gold_mine: {
-        name: 'GOLD MINE', icon: '⛏', pos: [2, 0], visibleFrom: 2,
+        name: 'GOLD QUARRY', icon: '⛏', pos: [3, 0], visibleFrom: 2,
         distance: 3, difficulty: 2, findRate: 0.0015,
         dry: true,
         deposits: { 'Gold': 3, 'Copper Ore': 2, 'Tin Ore': 2, 'Wind Spot': 2 },
         encounter: { rate: 0.007, minPhase: 0 },
     },
+    lowland: {
+        name: 'LOWLAND', icon: '🌿', pos: [4, 0], visibleFrom: 2,
+        distance: 4, difficulty: 1.4, findRate: 0.0006,
+        deposits: { 'Wood': 1 },
+        encounter: { rate: 0.002, minPhase: 0 },
+    },
     canyon: {
-        name: 'EAST CANYON', icon: '🕳', pos: [1, 2], visibleFrom: 2,
+        name: 'CANYON', icon: '🕳', pos: [[1, 2], [2, 2], [3, 2]], visibleFrom: 2,
         distance: 2, difficulty: 1.5, findRate: 0,
         requires: { milestones: ['exoarmor'] },
         gateText: 'TOO WIDE TO CROSS',
@@ -330,10 +341,29 @@ export const ZONES = {
     },
 };
 
-// Never accessible in the alpha — rendered as permanent "???" teasers.
-export const TEASER_TILES = [
-    { pos: [0, 2], hint: 'SIGNAL INTERFERENCE' },
-    { pos: [2, 2], hint: 'SMOKE ON THE HORIZON' },
+// Tiles you can't enter in the alpha. They show "???" until long-range comm
+// (phase `visibleFrom`, default 2), then their name and `status`.
+export const MAP_TILES = [
+    { pos: [0, 0], name: 'WEST CHASM',  icon: '🕳' },
+    { pos: [0, 1], name: 'NORTH CHASM', icon: '🕳' },
+    { pos: [0, 2], name: 'EAST CHASM',  icon: '🕳' },
+    { pos: [0, 3], name: 'DESERT',      icon: '🏜' },
+    { pos: [0, 4], name: 'RADIATED DESERT (WEST)', icon: '☢' },
+    { pos: [0, 5], name: 'RADIATED DESERT (EAST)', icon: '☢' },
+    { pos: [1, 3], name: 'FOREST OF KHULM',             icon: '🌲' },
+    { pos: [1, 4], name: 'RADIATED LOWLANDS (NORTH)',   icon: '☢' },
+    { pos: [1, 5], name: 'ANCIENT CITY',                icon: '🏛' },
+    { pos: [2, 3], name: 'WESTERN FOREST',              icon: '🌳' },
+    { pos: [2, 4], name: 'RADIATED LOWLANDS (SOUTH)',   icon: '☢' },
+    { pos: [2, 5], name: 'TEMPLE OF PHILOMEGANECORESTUC', icon: '🛕' },
+    { pos: [3, 3], name: 'LAND OF UUMA',     icon: '🌾' },
+    { pos: [3, 4], name: 'NEUTRAL GROUND',   icon: '🏳' },
+    { pos: [3, 5], name: 'FORTRESS OF TART', icon: '🏰' },
+    { pos: [4, 1], name: 'RED LAKE',         icon: '♨', status: 'ACIDIC — CAN\'T CROSS' },
+    { pos: [4, 2], name: 'SHORES OF PAA',    icon: '🌊' },
+    { pos: [4, 3], name: 'OLD RUINS',        icon: '🗿' },
+    { pos: [4, 4], name: 'AYL VILLAGE',      icon: '🛖' },
+    { pos: [4, 5], name: 'EXCAVATION ZONE',  icon: '🚧' },
 ];
 
 // ── Encounters ────────────────────────────────────────────────
