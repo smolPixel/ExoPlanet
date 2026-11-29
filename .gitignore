@@ -1,0 +1,12 @@
+# Personal / dev files: kept locally, not published
+Notes/
+TODO.txt
+temp.py
+
+# Editor settings
+.idea/
+.vscode/
+
+# OS clutter
+.DS_Store
+Thumbs.db
