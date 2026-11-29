@@ -2,7 +2,22 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <link rel="stylesheet" href="main.css">
+    <script>
+        // RELEASE: change it every time you publish. Browsers keep files for a while;
+        // a new value makes them fetch every file of the new version together, so a
+        // player never runs new files mixed with old ones.
+        const RELEASE = '2026-11-28';
+        const MODULES = ['ressources', 'gamedata', 'dialog', 'progression', 'exploration',
+                         'factories', 'upgrades', 'character', 'goals', 'options'];
+        const map = document.createElement('script');
+        map.type = 'importmap';
+        map.textContent = JSON.stringify({ imports: Object.fromEntries(
+            MODULES.map(m => [`./${m}.js`, `./${m}.js?v=${RELEASE}`])) });
+        const css = document.createElement('link');
+        css.rel = 'stylesheet';
+        css.href = `main.css?v=${RELEASE}`;
+        document.currentScript.after(map, css);
+    </script>
     <title>Exo Planet</title>
 </head>
 <body>
@@ -211,6 +226,6 @@
     </div>
 </div>
 
-<script type="module" src="ressources.js"></script>
+<script type="module">import './ressources.js';</script>
 </body>
 </html>

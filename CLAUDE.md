@@ -4,7 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Running the game
 
-No build system or dependencies. Open `main.html` directly in a browser. All modules are native ES modules — no bundler, no npm.
+No build system or dependencies. Serve the folder over HTTP (e.g. `python3 -m http.server`) and open `main.html` (`index.html` forwards to it). All modules are native ES modules — no bundler, no npm.
+
+**Publishing (GitHub Pages):** bump `RELEASE` in `main.html` on every release. An import map built from it adds `?v=RELEASE` to every module and the CSS, so browsers never mix new and old files. A new module must be added to `MODULES` there.
 
 ## Architecture
 
@@ -42,7 +44,7 @@ This is a browser-based idle/RPG game. `ressources.js` is the single entry point
 - **Character stats** are driven by daily goal completions (`increaseStat`/`decreaseStat`) and decay on `DAILY RESET`.
 - **Offline progress**: on page load, `_catchUpOffline` runs the factory for the time away (`savedAt`, up to 12h, within a time budget) via `runSimulated`, which skips per-tick DOM work.
 - **Canvas tools** (`factories.js`): box select with group move, copy and on/off; districts (named, colored, resizable world rectangles, saved with the factories). Pan and zoom never redraw pipes (they live in the transformed world layer); node drags redraw only touched pipes, once per frame (`_scheduleConnRedraw`). Don't reintroduce full redraws on mouse move: they starve the game tick.
-- **Save/load** serialises all state to `localStorage` key `"save"` with `version: SAVE_VERSION`. A save with a different version keeps only goals, tasks, stats and options, and starts a fresh colony.
+- **Save/load** serialises all state to `localStorage` key `SAVE_KEY` (`"exoplanet_save"`; an old `"save"` is migrated on load) with `version: SAVE_VERSION`. A save with a different version keeps only goals, tasks, stats and options, and starts a fresh colony.
 
 ### Event log (Comms Feed)
 
@@ -64,4 +66,4 @@ One feed (`eventLog`), read top to bottom, with a channel icon on each line. The
 
 ### Dev console
 
-`phase <0-4>`, `res <name> <n>`, `deposit <name> <n>`, `stamina <v>`, `mental <v>`, `fight <lando|beelos>`, `tickspeed <ms>`, `reset`, … (`help` lists everything).
+Hidden unless the page is opened with `?dev` in the address. `phase <0-4>`, `res <name> <n>`, `deposit <name> <n>`, `stamina <v>`, `mental <v>`, `fight <lando|beelos>`, `tickspeed <ms>`, `reset`, … (`help` lists everything).

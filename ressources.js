@@ -13,6 +13,15 @@ var player = new character();
 // Bumped when the game content changes incompatibly. Older saves keep only
 // the player's real-life data (goals, task list, stats, options).
 const SAVE_VERSION = 6;
+// Every page on the same site (e.g. smolpixel.github.io) shares localStorage:
+// a game-specific key keeps other projects from overwriting the colony.
+const SAVE_KEY = 'exoplanet_save';
+try {   // saves made before the rename used the plain key "save"
+    if (!localStorage.getItem(SAVE_KEY) && localStorage.getItem('save')) {
+        localStorage.setItem(SAVE_KEY, localStorage.getItem('save'));
+        localStorage.removeItem('save');
+    }
+} catch (e) { /* storage blocked: nothing to migrate */ }
 
 // ── Resources ─────────────────────────────────────────────────
 
@@ -385,7 +394,7 @@ class ExoPlanet {
         if (l) l.addEventListener('click', () => this.LoadGame());
     }
     SaveGame() {
-        localStorage.setItem("save", JSON.stringify({
+        localStorage.setItem(SAVE_KEY, JSON.stringify({
             version:     SAVE_VERSION,
             dico:        this.ressources.dictionnary,
             player:      this.player,
@@ -404,7 +413,7 @@ class ExoPlanet {
         }));
     }
     LoadGame({ catchUp = false } = {}) {
-        const raw = localStorage.getItem("save");
+        const raw = localStorage.getItem(SAVE_KEY);
         if (!raw) return;
         const s = JSON.parse(raw);
 
@@ -564,6 +573,11 @@ function addEventListeners() {
 // ── Dev Console ───────────────────────────────────────────────
 
 function _initDevConsole() {
+    // Players don't see it: open the game with ?dev in the address to get it
+    if (!new URLSearchParams(location.search).has('dev')) {
+        document.getElementById('dev-console-panel')?.remove();
+        return;
+    }
     const toggle  = document.getElementById('dev-console-toggle');
     const body    = document.getElementById('dev-console-body');
     const hint    = document.getElementById('dev-console-hint');
@@ -759,11 +773,11 @@ function _initDevConsole() {
 
 function _getSaveJSON() {
     exo_planet.SaveGame(); // flush latest state to localStorage first
-    return localStorage.getItem("save");
+    return localStorage.getItem(SAVE_KEY);
 }
 
 function _loadSaveJSON(json) {
-    localStorage.setItem("save", json);
+    localStorage.setItem(SAVE_KEY, json);
     exo_planet.LoadGame();
 }
 
